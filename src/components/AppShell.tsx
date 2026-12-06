@@ -20,6 +20,7 @@ import {
 import { UserProfile, UserRole } from "../types/academic";
 import { USER_ROLE_LABELS } from "../utils/rbac";
 import { OfflineIndicator, PWAInstallButton } from "./PWAInstallButton";
+import { GuacoldaCrest } from "./GuacoldaCrest";
 
 interface AppShellProps {
   user: UserProfile | null;
@@ -227,8 +228,8 @@ export function AppShell({
       {/* Top Editorial Header matching References 1–3 */}
       <header className="sticky top-0 z-40 bg-white/92 backdrop-blur-md safe-pt">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-8 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {meta.showBack && (
+          <div className="flex items-center gap-3 min-w-0">
+            {meta.showBack ? (
               <button
                 type="button"
                 onClick={() => navigate("/")}
@@ -237,6 +238,14 @@ export function AppShell({
               >
                 <ChevronLeft className="h-5 w-5" aria-hidden="true" />
               </button>
+            ) : (
+              <Link
+                to="/"
+                aria-label="Inicio Liceo TP Guacolda"
+                className="shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A5000E] rounded-md"
+              >
+                <GuacoldaCrest variant="shield" className="h-9 sm:h-10 w-auto" />
+              </Link>
             )}
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
               <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-[#111318] leading-tight truncate">
@@ -307,16 +316,19 @@ export function AppShell({
                     transition={{ duration: 0.16, ease: "easeOut" }}
                     className="absolute right-0 mt-2.5 w-64 rounded-3xl bg-white border border-black/8 shadow-[0_20px_50px_rgba(17,19,24,0.14)] p-2 z-50 origin-top-right"
                   >
-                    <div className="px-3.5 py-2.5 border-b border-black/6 mb-1.5">
-                      <p className="text-sm font-bold text-[#111318] truncate">
-                        {user ? user.name : "Liceo TP Guacolda"}
-                      </p>
-                      <p className="text-xs text-[#6B7280] truncate mt-0.5">
-                        {user ? user.email : "Chol-Chol · Vista directiva"}
-                      </p>
-                      <p className="text-[11px] font-semibold text-[#111318] mt-1">
-                        {roleLabel}
-                      </p>
+                    <div className="px-3.5 py-2.5 border-b border-black/6 mb-1.5 flex items-center gap-3">
+                      <GuacoldaCrest variant="shield" className="h-10 w-auto shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#111318] truncate">
+                          {user ? user.name : "Liceo TP Guacolda"}
+                        </p>
+                        <p className="text-xs text-[#6B7280] truncate mt-0.5">
+                          {user ? user.email : "Cholchol"}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[#A5000E] mt-1">
+                          {roleLabel}
+                        </p>
+                      </div>
                     </div>
 
                     <div className="space-y-0.5">

@@ -244,6 +244,24 @@ function getDecisionsClient(env: Env): GoogleGenAI {
   });
 }
 
+async function requireAuthenticated(
+  request: Request,
+  repo: TursoRepo
+): Promise<{ ok: true; user: UserProfile } | { ok: false; response: Response }> {
+  const token = extractBearerToken(request);
+  const user = await repo.getUserBySessionToken(token);
+  if (!user) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        { error: "Inicia sesión para acceder a la información del establecimiento." },
+        401
+      ),
+    };
+  }
+  return { ok: true, user };
+}
+
 async function requireDirective(
   request: Request,
   env: Env,
@@ -822,7 +840,10 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
       });
     }
     try {
-      const status = await getRepo(env).getDatabaseStatus();
+      const repo = getRepo(env);
+      const auth = await requireAuthenticated(request, repo);
+      if (!auth.ok) return auth.response;
+      const status = await repo.getDatabaseStatus();
       return jsonResponse(status);
     } catch {
       return jsonResponse(
@@ -839,7 +860,10 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
 
   if (method === "GET" && pathname === "/api/school-state") {
     try {
-      const row = await getRepo(env).getSchoolStateFromDb();
+      const repo = getRepo(env);
+      const auth = await requireAuthenticated(request, repo);
+      if (!auth.ok) return auth.response;
+      const row = await repo.getSchoolStateFromDb();
       if (!row) {
         return jsonResponse({ data: null, updatedAt: null });
       }
@@ -875,8 +899,11 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
   // --- Students Database ---
   if (method === "GET" && pathname === "/api/students") {
     try {
+      const repo = getRepo(env);
+      const auth = await requireAuthenticated(request, repo);
+      if (!auth.ok) return auth.response;
       const courseId = url.searchParams.get("courseId")?.trim() || undefined;
-      const students = await getRepo(env).listStudentsFromDb(courseId);
+      const students = await repo.listStudentsFromDb(courseId);
       return jsonResponse({ students });
     } catch (err) {
       return handleDatabaseError(err, "No se pudo cargar la nómina de alumnos.");
@@ -972,12 +999,15 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
   // --- Gradebook ---
   if (method === "GET" && pathname === "/api/grades") {
     try {
+      const repo = getRepo(env);
+      const auth = await requireAuthenticated(request, repo);
+      if (!auth.ok) return auth.response;
       const courseId = url.searchParams.get("courseId")?.trim() || undefined;
       const subjectId = url.searchParams.get("subjectId")?.trim() || undefined;
       const semNum = Number(url.searchParams.get("semester"));
       const semester: SemesterNumber | undefined =
         semNum === 1 || semNum === 2 ? semNum : undefined;
-      const grades = await getRepo(env).listGradesFromDb({ courseId, subjectId, semester });
+      const grades = await repo.listGradesFromDb({ courseId, subjectId, semester });
       return jsonResponse({ grades });
     } catch (err) {
       return handleDatabaseError(err, "No se pudieron cargar las calificaciones.");
@@ -1066,10 +1096,13 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
   // --- Attendance ---
   if (method === "GET" && pathname === "/api/attendance") {
     try {
+      const repo = getRepo(env);
+      const auth = await requireAuthenticated(request, repo);
+      if (!auth.ok) return auth.response;
       const courseId = url.searchParams.get("courseId")?.trim() || undefined;
       const subjectId = url.searchParams.get("subjectId")?.trim() || undefined;
       const date = url.searchParams.get("date")?.trim() || undefined;
-      const attendance = await getRepo(env).listAttendanceFromDb({ courseId, subjectId, date });
+      const attendance = await repo.listAttendanceFromDb({ courseId, subjectId, date });
       return jsonResponse({ attendance });
     } catch (err) {
       return handleDatabaseError(err, "No se pudo cargar el registro de asistencia.");

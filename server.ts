@@ -160,6 +160,21 @@ const SEED_TEACHER_FALLBACK_SCOPES: Record<
   },
 };
 
+async function requireAuthenticated(
+  req: express.Request,
+  res: express.Response
+): Promise<{ ok: true; user: UserProfile } | { ok: false }> {
+  const token = extractBearerToken(req);
+  const user = await getUserBySessionToken(token);
+  if (!user) {
+    res.status(401).json({
+      error: "Inicia sesión para acceder a la información del establecimiento.",
+    });
+    return { ok: false };
+  }
+  return { ok: true, user };
+}
+
 async function requireDirective(
   req: express.Request,
   res: express.Response
@@ -723,8 +738,10 @@ async function startServer() {
   });
 
   // --- Turso Database Status & Timetable State Sync ---
-  app.get("/api/db/status", async (_req, res) => {
+  app.get("/api/db/status", async (req, res) => {
     try {
+      const auth = await requireAuthenticated(req, res);
+      if (!auth.ok) return;
       const status = await getDatabaseStatus();
       res.json(status);
     } catch {
@@ -737,8 +754,10 @@ async function startServer() {
     }
   });
 
-  app.get("/api/school-state", async (_req, res) => {
+  app.get("/api/school-state", async (req, res) => {
     try {
+      const auth = await requireAuthenticated(req, res);
+      if (!auth.ok) return;
       const row = await getSchoolStateFromDb();
       if (!row) {
         res.json({ data: null, updatedAt: null });
@@ -775,6 +794,8 @@ async function startServer() {
   // --- Students Database (Base de Datos de Alumnos) ---
   app.get("/api/students", async (req, res) => {
     try {
+      const auth = await requireAuthenticated(req, res);
+      if (!auth.ok) return;
       const courseId =
         typeof req.query.courseId === "string" && req.query.courseId.trim()
           ? req.query.courseId.trim()
@@ -879,6 +900,8 @@ async function startServer() {
   // --- Gradebook (Libro de Notas) ---
   app.get("/api/grades", async (req, res) => {
     try {
+      const auth = await requireAuthenticated(req, res);
+      if (!auth.ok) return;
       const courseId =
         typeof req.query.courseId === "string" && req.query.courseId.trim()
           ? req.query.courseId.trim()
@@ -977,6 +1000,8 @@ async function startServer() {
   // --- Attendance (Control de Asistencia por Curso y Asignatura) ---
   app.get("/api/attendance", async (req, res) => {
     try {
+      const auth = await requireAuthenticated(req, res);
+      if (!auth.ok) return;
       const courseId =
         typeof req.query.courseId === "string" && req.query.courseId.trim()
           ? req.query.courseId.trim()

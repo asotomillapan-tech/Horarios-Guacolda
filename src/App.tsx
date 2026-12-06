@@ -85,6 +85,7 @@ import { SubjectsView } from "./components/SubjectsView";
 import { BellScheduleView } from "./components/BellScheduleView";
 import { AuditReportsView } from "./components/AuditReportsView";
 import { UsersRolesView } from "./components/UsersRolesView";
+import { WelcomeView } from "./components/WelcomeView";
 
 export default function App() {
   const location = useLocation();
@@ -110,14 +111,15 @@ export default function App() {
     role: UserRole;
     teacherId: string | null;
   } | null>(null);
-  const [academicLoading, setAcademicLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [academicLoading, setAcademicLoading] = useState(false);
 
-  const canUseRolePreview = !user || isDirectiveRole(user.role);
+  const canUseRolePreview = Boolean(user && isDirectiveRole(user.role));
   const activeRolePreview = canUseRolePreview ? rolePreview : null;
 
   const effectiveRole: UserRole = activeRolePreview
     ? activeRolePreview.role
-    : user?.role ?? "admin";
+    : user?.role ?? "docente";
   const isDirective = isDirectiveRole(effectiveRole);
   const linkedTeacher = useMemo(() => {
     if (activeRolePreview) {
@@ -142,38 +144,51 @@ export default function App() {
 
   const refreshTursoData = useCallback(async () => {
     try {
+      const meRes = await fetchAuthMe();
+      setUser(meRes.user);
+      setAuthConfig(meRes.authConfig);
+
+      if (!meRes.user) {
+        setDbStatus(null);
+        setStudents([]);
+        setGrades([]);
+        setAttendance([]);
+        setUsers([]);
+        setPreviewAccounts([]);
+        setRolePreview(null);
+        return;
+      }
+
+      setAcademicLoading(true);
       const [
-        meRes,
         statusRes,
         studentList,
         gradeList,
         attendanceList,
         previewRes,
       ] = await Promise.all([
-        fetchAuthMe(),
         fetchDatabaseStatus(),
         fetchStudents(),
         fetchGrades(),
         fetchAttendance(),
         fetchPreviewAccounts().catch(() => ({ enabled: false, accounts: [] })),
       ]);
-      setUser(meRes.user);
-      setAuthConfig(meRes.authConfig);
       setDbStatus(statusRes);
       setStudents(studentList);
       setGrades(gradeList);
       setAttendance(attendanceList);
       setPreviewAccounts(previewRes.enabled ? previewRes.accounts : []);
 
-      if (meRes.user && isDirectiveRole(meRes.user.role)) {
+      if (isDirectiveRole(meRes.user.role)) {
         const userList = await fetchUsersApi().catch(() => []);
         setUsers(userList);
       } else {
         setUsers([]);
       }
     } catch {
-      // Offline fallback: local schedule still operates seamlessly
+      // Offline or unreachable backend: remain on login gate safely
     } finally {
+      setAuthLoading(false);
       setAcademicLoading(false);
     }
   }, []);
@@ -246,9 +261,8 @@ export default function App() {
     try {
       const res = await fetchGoogleAuthUrl();
       if (!res.configured || !res.url) {
-        navigate("/perfil");
         showNotice(
-          "Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET o activa un perfil institucional en Turso."
+          "El acceso con Google aún no está activado en este servidor. Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET."
         );
         return;
       }
@@ -337,6 +351,13 @@ export default function App() {
       setInMemoryAuthToken(null);
     }
     setUser(null);
+    setRolePreview(null);
+    setDbStatus(null);
+    setStudents([]);
+    setGrades([]);
+    setAttendance([]);
+    setUsers([]);
+    navigate("/", { replace: true });
     await refreshTursoData();
     showNotice("Sesión cerrada.");
   };
@@ -918,6 +939,17 @@ export default function App() {
     );
     return true;
   };
+
+  if (!user) {
+    return (
+      <WelcomeView
+        authLoading={authLoading}
+        authConfig={authConfig}
+        notice={notice}
+        onGoogleLogin={handleGoogleLogin}
+      />
+    );
+  }
 
   return (
     <AppShell
