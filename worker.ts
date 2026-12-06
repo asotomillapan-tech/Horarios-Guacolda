@@ -1422,7 +1422,7 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  return jsonResponse({ error: "Ruta API no encontrada." }, 404);
+return jsonResponse({ error: "Ruta API no encontrada." }, 404);
 }
 
 export default {
@@ -1435,9 +1435,18 @@ export default {
     ) {
       try {
         return await handleApiAndAuth(request, env);
-} catch (err) {
-  return htmlResponse(
-    `<html><body><pre>${String(err)}</pre></body></html>`,
-    500
-  );
-}
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          return jsonResponse({ error: "Cuerpo JSON malformado." }, 400);
+        }
+        return jsonResponse({ error: "Error interno del servidor." }, 500);
+      }
+    }
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
