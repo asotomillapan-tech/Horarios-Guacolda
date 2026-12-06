@@ -564,7 +564,7 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
 <html lang="es">
   <head><meta charset="utf-8" /><title>Sesión iniciada</title></head>
   <body style="font-family:sans-serif;padding:24px;color:#111318;">
-    <p>Autenticación exitosa para ${escapeHtmlAttr(user.name)}. Cerrando ventana...</p>
+    <p>Autenticación exitosa para ${escapeHtmlAttr(user.name)}. Redirigiendo...</p>
     <script>
       const payload = ${safePayload};
       if (window.opener && !window.opener.closed) {
@@ -576,9 +576,11 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
     </script>
   </body>
 </html>`);
-    } catch {
+    } catch (err) {
       return htmlResponse(
-        "<html><body><p>Ocurrió un error al completar el inicio de sesión con Google.</p></body></html>",
+        `<html><body style="font-family:sans-serif;padding:24px;"><h3>Error en callback Google OAuth:</h3><pre>${escapeHtmlAttr(
+          err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+        )}</pre></body></html>`,
         500
       );
     }
@@ -1422,7 +1424,7 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
     }
   }
 
-return jsonResponse({ error: "Ruta API no encontrada." }, 404);
+  return jsonResponse({ error: "Ruta API no encontrada." }, 404);
 }
 
 export default {
