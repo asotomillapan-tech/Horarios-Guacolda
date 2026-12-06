@@ -275,16 +275,7 @@ export default function App() {
         );
         return;
       }
-      const popup = window.open(
-        res.url,
-        "google_oauth_guacolda",
-        "width=520,height=640,noopener=no"
-      );
-      if (!popup) {
-        showNotice(
-          "Habilita las ventanas emergentes en tu navegador para completar el acceso con Google."
-        );
-      }
+window.location.href = res.url;
     } catch (err) {
       showNotice(
         err instanceof Error
