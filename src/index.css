@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-ink: #111318;
+  --color-ink-muted: #6b7280;
+  --color-surface-soft: #f6f7f9;
+  --color-surface-pill: #f3f4f6;
+  --color-brand: #111318;
+  --color-brand-hover: #262932;
+  --color-brand-subtle: #f3f4f6;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #111318;
+    background-color: #ffffff;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #111318;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  [role="tab"] {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  select:not(:disabled),
+  [role="tab"] {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+
+.touch-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Subtle diagonal hatch pattern matching reference schedule pauses */
+.bg-diagonal-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(17, 19, 24, 0.035),
+    rgba(17, 19, 24, 0.035) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}

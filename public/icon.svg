@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0E4D64"/>
+  <!-- Calendar outer card -->
+  <rect x="96" y="116" width="320" height="292" rx="34" fill="#FFFFFF"/>
+  <!-- Calendar top header bar -->
+  <path d="M96 150C96 131.222 111.222 116 130 116H382C400.778 116 416 131.222 416 150V192H96V150Z" fill="#0A3B4D"/>
+  <!-- Rings -->
+  <rect x="164" y="84" width="28" height="60" rx="14" fill="#E2F1F5"/>
+  <rect x="320" y="84" width="28" height="60" rx="14" fill="#E2F1F5"/>
+  <!-- Timetable grid cells -->
+  <rect x="132" y="224" width="68" height="44" rx="10" fill="#0E4D64"/>
+  <rect x="222" y="224" width="68" height="44" rx="10" fill="#CBD5E1"/>
+  <rect x="312" y="224" width="68" height="44" rx="10" fill="#0E4D64"/>
+  <rect x="132" y="286" width="68" height="44" rx="10" fill="#CBD5E1"/>
+  <rect x="222" y="286" width="68" height="44" rx="10" fill="#D97706"/>
+  <rect x="312" y="286" width="68" height="44" rx="10" fill="#CBD5E1"/>
+  <rect x="132" y="348" width="158" height="28" rx="8" fill="#E2F1F5"/>
+  <rect x="312" y="348" width="68" height="28" rx="8" fill="#0E4D64"/>
+</svg>

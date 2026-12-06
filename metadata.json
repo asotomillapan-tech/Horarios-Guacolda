@@ -1,0 +1,6 @@
+{
+  "name": "Horarios Liceo TP Guacolda",
+  "description": "Sistema de organización y gestión de horarios escolares para el Liceo Técnico Profesional Guacolda de Chol-Chol, con gestión de jornada, profesores de asignatura y Educación Diferencial, reglas de jefatura y exportación a PDF y Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
