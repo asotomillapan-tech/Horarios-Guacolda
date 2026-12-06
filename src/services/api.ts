@@ -12,13 +12,39 @@ import {
 } from "../types/academic";
 import { SchoolData } from "../types/schedule";
 
-let inMemoryAuthToken: string | null = null;
+const AUTH_TOKEN_STORAGE_KEY = "guacolda_session_token";
+
+let inMemoryAuthToken: string | null = (() => {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+})();
 
 export function setInMemoryAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignorar si el almacenamiento local no está disponible
+  }
 }
 
 export function getInMemoryAuthToken(): string | null {
+  if (inMemoryAuthToken) return inMemoryAuthToken;
+  try {
+    const stored = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    if (stored) {
+      inMemoryAuthToken = stored;
+    }
+  } catch {
+    // Ignorar si el almacenamiento local no está disponible
+  }
   return inMemoryAuthToken;
 }
 
