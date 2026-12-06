@@ -193,7 +193,7 @@ export default function App() {
     }
   }, []);
 
-  // Hydrate local IndexedDB + Turso academic records on mount
+// Hydrate local IndexedDB + Turso academic records on mount
   useEffect(() => {
     requestPersistentStorage();
     void loadLocalSnapshots().then(setSnapshots);
@@ -212,8 +212,33 @@ export default function App() {
         setLastSavedAt(saved);
       }
     });
+
+    // 1. Primero revisa si el login volvió con ?oauth_token=... o si ya había sesión guardada
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get("oauth_token");
+    if (urlToken) {
+      try {
+        window.localStorage.setItem("guacolda_session_token", urlToken);
+      } catch {
+        // Ignorar si el navegador bloquea localStorage
+      }
+      setInMemoryAuthToken(urlToken);
+      window.history.replaceState({}, "", window.location.pathname);
+      showNotice("Sesión iniciada correctamente con Google.");
+    } else {
+      try {
+        const savedToken = window.localStorage.getItem("guacolda_session_token");
+        if (savedToken) {
+          setInMemoryAuthToken(savedToken);
+        }
+      } catch {
+        // Ignorar
+      }
+    }
+
+    // 2. Recién ahora consulta al servidor con el token ya cargado
     void refreshTursoData();
-  }, [refreshTursoData]);
+  }, [refreshTursoData, showNotice]);
 
   // Google OAuth popup postMessage listener
   useEffect(() => {
@@ -228,6 +253,11 @@ export default function App() {
       if (!allowedOrigin) return;
 
       if (event.data?.type === "OAUTH_AUTH_SUCCESS" && event.data?.token) {
+        try {
+          window.localStorage.setItem("guacolda_session_token", String(event.data.token));
+        } catch {
+          // Ignorar
+        }
         setInMemoryAuthToken(String(event.data.token));
         if (event.data.user) {
           setUser(event.data.user as UserProfile);
@@ -236,21 +266,7 @@ export default function App() {
         showNotice("Sesión iniciada correctamente con Google.");
       }
     };
-// Revisa si el login volvió por redirección con ?oauth_token=...
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get("oauth_token");
-    if (urlToken) {
-      try {
-        window.localStorage.setItem("guacolda_session_token", urlToken);
-      } catch {
-        // Ignorar si el navegador bloquea localStorage
-      }
-      setInMemoryAuthToken(urlToken);
-      window.history.replaceState({}, "", window.location.pathname);
-      void refreshTursoData();
-      showNotice("Sesión iniciada correctamente con Google.");
-    }
-    
+
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, [refreshTursoData, showNotice]);
