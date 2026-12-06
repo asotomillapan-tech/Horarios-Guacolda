@@ -236,7 +236,16 @@ export default function App() {
         showNotice("Sesión iniciada correctamente con Google.");
       }
     };
-
+// Revisa si el login volvió por redirección con ?oauth_token=...
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get("oauth_token");
+    if (urlToken) {
+      setInMemoryAuthToken(urlToken);
+      window.history.replaceState({}, "", window.location.pathname);
+      void refreshTursoData();
+      showNotice("Sesión iniciada correctamente con Google.");
+    }
+    
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, [refreshTursoData, showNotice]);
