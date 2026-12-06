@@ -566,11 +566,12 @@ async function handleApiAndAuth(request: Request, env: Env): Promise<Response> {
   <body style="font-family:sans-serif;padding:24px;color:#111318;">
     <p>Autenticación exitosa para ${escapeHtmlAttr(user.name)}. Cerrando ventana...</p>
     <script>
-      if (window.opener) {
-        window.opener.postMessage(${safePayload}, "*");
+      const payload = ${safePayload};
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(payload, "*");
         window.close();
       } else {
-        window.location.href = "/perfil";
+        window.location.replace("/?oauth_token=" + encodeURIComponent(payload.token));
       }
     </script>
   </body>
