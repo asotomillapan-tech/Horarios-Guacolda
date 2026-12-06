@@ -53,8 +53,9 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
     "Content-Type": "application/json",
     ...(extra ?? {}),
   };
-  if (inMemoryAuthToken) {
-    headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+  const token = getInMemoryAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
