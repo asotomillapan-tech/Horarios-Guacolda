@@ -240,6 +240,11 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const urlToken = params.get("oauth_token");
     if (urlToken) {
+      try {
+        window.localStorage.setItem("guacolda_session_token", urlToken);
+      } catch {
+        // Ignorar si el navegador bloquea localStorage
+      }
       setInMemoryAuthToken(urlToken);
       window.history.replaceState({}, "", window.location.pathname);
       void refreshTursoData();
