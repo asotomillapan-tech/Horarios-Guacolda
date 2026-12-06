@@ -1,12 +1,12 @@
 node_modules/
-build/
-dist/
-coverage/
+/build/
+/dist/
+/coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
-data/
+/data/
 .wrangler/
 .dev.vars
 !.dev.vars.example
