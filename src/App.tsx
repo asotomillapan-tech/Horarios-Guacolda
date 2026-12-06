@@ -207,6 +207,8 @@ export default function App() {
       const allowedOrigin =
         origin === window.location.origin ||
         origin.endsWith(".run.app") ||
+        origin.endsWith(".workers.dev") ||
+        origin.endsWith(".pages.dev") ||
         origin.includes("localhost");
       if (!allowedOrigin) return;
 
