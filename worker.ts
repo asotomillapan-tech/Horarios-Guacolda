@@ -1435,18 +1435,9 @@ export default {
     ) {
       try {
         return await handleApiAndAuth(request, env);
-      } catch (err) {
-        if (err instanceof SyntaxError) {
-          return jsonResponse({ error: "Cuerpo JSON malformado." }, 400);
-        }
-        return jsonResponse({ error: "Error interno del servidor." }, 500);
-      }
-    }
-
-    if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
-    }
-
-    return new Response("Not Found", { status: 404 });
-  },
-};
+} catch (err) {
+  return htmlResponse(
+    `<html><body><pre>${String(err)}</pre></body></html>`,
+    500
+  );
+}
