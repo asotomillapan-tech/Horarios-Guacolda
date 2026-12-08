@@ -21,7 +21,7 @@ import {
 import {
   getCourseCoverageStats,
   getCurrentTimeInsertionIndex,
-  getSortedBlocks,
+  getSortedBlocksForDay,
 } from "../utils/schedulerRules";
 import {
   exportCourseScheduleExcel,
@@ -199,8 +199,8 @@ export function OverviewView({ data, lastSavedAt }: OverviewViewProps) {
     data.teachers.find((t) => t.id === quickTeacherId) ?? data.teachers[0];
 
   const sortedBlocks = useMemo(
-    () => getSortedBlocks(data.blocks),
-    [data.blocks]
+    () => getSortedBlocksForDay(data.blocks, selectedDay),
+    [data.blocks, selectedDay]
   );
 
   const courseCoverage = useMemo(
@@ -366,6 +366,20 @@ export function OverviewView({ data, lastSavedAt }: OverviewViewProps) {
 
         {/* Vertical Timeline */}
         <div className="space-y-2.5">
+          {sortedBlocks.length === 0 && (
+            <div className="rounded-2xl bg-[#F6F7F9] border border-dashed border-black/10 px-4 py-8 text-center">
+              <p className="text-xs font-semibold text-[#4B5563]">
+                Sin bloques activos configurados para este día.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate("/jornada")}
+                className="mt-2 text-xs font-semibold text-[#111318] underline hover:opacity-75"
+              >
+                Configurar jornada diaria
+              </button>
+            </div>
+          )}
           {sortedBlocks.map((block, index) => {
             const entry =
               block.kind === "class"

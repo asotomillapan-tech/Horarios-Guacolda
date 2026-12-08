@@ -10,6 +10,12 @@ export const DAYS_OF_WEEK: { id: DayOfWeek; label: string; short: string }[] = [
 
 export type BlockKind = "class" | "break" | "lunch";
 
+export interface DayBlockSchedule {
+  startTime: string;
+  endTime: string;
+  enabled?: boolean;
+}
+
 export interface TimeBlock {
   id: string;
   label: string;
@@ -18,6 +24,7 @@ export interface TimeBlock {
   kind: BlockKind;
   pedagogicalHours: number;
   order: number;
+  daySchedules?: Partial<Record<DayOfWeek, DayBlockSchedule>>;
 }
 
 export type SpecialtyType =
@@ -167,6 +174,7 @@ export interface ScheduleEntry {
 }
 
 export type ViolationCode =
+  | "BLOCK_DISABLED_ON_DAY"
   | "TEACHER_UNAVAILABLE"
   | "TEACHER_CLASH"
   | "TEACHER_NOT_ASSIGNED_TO_COURSE"

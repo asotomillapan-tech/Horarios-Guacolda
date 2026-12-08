@@ -1,10 +1,15 @@
 import {
   CourseSubjectRequirement,
+  DAYS_OF_WEEK,
+  DayBlockSchedule,
+  DayOfWeek,
   SchoolData,
   Subject,
   SubjectPlanType,
+  TimeBlock,
 } from "../types/schedule";
 import { createInitialGuacoldaData } from "../data/seedGuacolda";
+import { isBlockEnabledOnDay, parseTimeToMinutes } from "./schedulerRules";
 
 const STORAGE_KEY = "liceo_guacolda_horarios_v4";
 const META_KEY = "liceo_guacolda_horarios_meta_v4";
@@ -50,17 +55,59 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
     return null;
   }
 
-  const validBlocks = parsed.blocks.filter(
-    (b): b is SchoolData["blocks"][number] =>
-      Boolean(
-        b &&
-          typeof b === "object" &&
-          typeof b.id === "string" &&
-          b.id.trim() &&
-          typeof b.startTime === "string" &&
-          typeof b.endTime === "string"
-      )
-  );
+  const validDayIds = new Set<DayOfWeek>(DAYS_OF_WEEK.map((d) => d.id));
+
+  const validBlocks: TimeBlock[] = parsed.blocks
+    .filter(
+      (b): b is TimeBlock =>
+        Boolean(
+          b &&
+            typeof b === "object" &&
+            typeof b.id === "string" &&
+            b.id.trim() &&
+            typeof b.startTime === "string" &&
+            typeof b.endTime === "string"
+        )
+    )
+    .map((b) => {
+      if (!b.daySchedules || typeof b.daySchedules !== "object") {
+        const { daySchedules: _ignored, ...rest } = b;
+        return rest;
+      }
+      const cleanDaySchedules: Partial<Record<DayOfWeek, DayBlockSchedule>> = {};
+      for (const [dayKey, rawEntry] of Object.entries(b.daySchedules)) {
+        if (!validDayIds.has(dayKey as DayOfWeek)) continue;
+        if (!rawEntry || typeof rawEntry !== "object") continue;
+        const entry = rawEntry as Partial<DayBlockSchedule>;
+        const startTime =
+          typeof entry.startTime === "string" &&
+          parseTimeToMinutes(entry.startTime) !== null
+            ? entry.startTime
+            : b.startTime;
+        const endTime =
+          typeof entry.endTime === "string" &&
+          parseTimeToMinutes(entry.endTime) !== null
+            ? entry.endTime
+            : b.endTime;
+        cleanDaySchedules[dayKey as DayOfWeek] = {
+          startTime,
+          endTime,
+          enabled: entry.enabled === false ? false : true,
+        };
+      }
+      return Object.keys(cleanDaySchedules).length > 0
+        ? { ...b, daySchedules: cleanDaySchedules }
+        : {
+            id: b.id,
+            label: b.label,
+            startTime: b.startTime,
+            endTime: b.endTime,
+            kind: b.kind,
+            pedagogicalHours: b.pedagogicalHours,
+            order: b.order,
+          };
+    });
+
   const validCourses = parsed.courses.filter(
     (c): c is SchoolData["courses"][number] =>
       Boolean(
@@ -75,9 +122,10 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
     return null;
   }
 
-  const defaultClassBlockIds = validBlocks
-    .filter((b) => b.kind === "class")
-    .map((b) => b.id);
+  const getDefaultClassBlockIdsForDay = (day: DayOfWeek) =>
+    validBlocks
+      .filter((b) => b.kind === "class" && isBlockEnabledOnDay(b, day))
+      .map((b) => b.id);
 
   const normalizedSubjects: Subject[] = parsed.subjects
     .filter(
@@ -122,9 +170,9 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
         t.availability && typeof t.availability === "object"
           ? t.availability
           : ({} as Partial<Record<string, unknown>>);
-      const safeDay = (dayKey: keyof SchoolData["teachers"][number]["availability"]) => {
+      const safeDay = (dayKey: DayOfWeek) => {
         const list = (rawAvail as Record<string, unknown>)[dayKey];
-        if (!Array.isArray(list)) return [...defaultClassBlockIds];
+        if (!Array.isArray(list)) return getDefaultClassBlockIdsForDay(dayKey);
         return list.filter((id): id is string => typeof id === "string");
       };
       return {

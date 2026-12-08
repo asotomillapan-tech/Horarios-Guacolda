@@ -25,11 +25,13 @@ import {
   TimeBlock,
 } from "../types/schedule";
 import {
-  getClassBlocks,
+  getBlockScheduleForDay,
+  getClassBlocksForDay,
   getCourseCoverageStats,
   getHomeroomTeacherForCourse,
   getSortedBlocks,
   getTeacherAssignedBlocks,
+  isBlockEnabledOnDay,
   isTeacherAvailable,
   validateFullSchedule,
 } from "../utils/schedulerRules";
@@ -219,7 +221,7 @@ export function TimetableView({
   );
 
   const handleOpenCellEditor = (day: DayOfWeek, block: TimeBlock) => {
-    if (block.kind !== "class") return;
+    if (block.kind !== "class" || !isBlockEnabledOnDay(block, day)) return;
     const slotKey = `${day}|${block.id}`;
     if (viewMode === "course" && selectedCourse) {
       const existing = courseEntryMap.get(slotKey);
@@ -246,11 +248,11 @@ export function TimetableView({
   };
 
   const handleQuickCreateSlot = () => {
-    const classBlocks = getClassBlocks(data.blocks);
-    if (!selectedCourse || classBlocks.length === 0) return;
+    if (!selectedCourse) return;
 
     for (const day of DAYS_OF_WEEK) {
-      for (const block of classBlocks) {
+      const dayClassBlocks = getClassBlocksForDay(data.blocks, day.id);
+      for (const block of dayClassBlocks) {
         const occupied = data.entries.some(
           (e) =>
             e.courseId === selectedCourse.id &&
@@ -258,25 +260,39 @@ export function TimetableView({
             e.blockId === block.id
         );
         if (!occupied) {
-          setEditingSlot({ course: selectedCourse, day: day.id, block });
+          const baseBlock =
+            data.blocks.find((b) => b.id === block.id) ?? block;
+          setEditingSlot({
+            course: selectedCourse,
+            day: day.id,
+            block: baseBlock,
+          });
           return;
         }
       }
     }
 
-    const firstBlock = classBlocks[0];
-    const existing = data.entries.find(
-      (e) =>
-        e.courseId === selectedCourse.id &&
-        e.day === "lunes" &&
-        e.blockId === firstBlock.id
-    );
-    setEditingSlot({
-      course: selectedCourse,
-      day: "lunes",
-      block: firstBlock,
-      existingEntry: existing,
-    });
+    for (const day of DAYS_OF_WEEK) {
+      const dayClassBlocks = getClassBlocksForDay(data.blocks, day.id);
+      if (dayClassBlocks.length > 0) {
+        const firstBlock =
+          data.blocks.find((b) => b.id === dayClassBlocks[0].id) ??
+          dayClassBlocks[0];
+        const existing = data.entries.find(
+          (e) =>
+            e.courseId === selectedCourse.id &&
+            e.day === day.id &&
+            e.blockId === firstBlock.id
+        );
+        setEditingSlot({
+          course: selectedCourse,
+          day: day.id,
+          block: firstBlock,
+          existingEntry: existing,
+        });
+        return;
+      }
+    }
   };
 
   const activeDownloadTargetLabel =
@@ -703,32 +719,90 @@ export function TimetableView({
             </thead>
             <tbody>
               {sortedBlocks.map((block) => {
+                const visibleScheds = visibleDays.map((d) => ({
+                  day: d,
+                  sched: getBlockScheduleForDay(block, d.id),
+                }));
+                const enabledVisible = visibleScheds.filter(
+                  (item) => item.sched.enabled
+                );
+                if (enabledVisible.length === 0) {
+                  return null;
+                }
+
+                const uniformVisibleTime = enabledVisible.every(
+                  (item) =>
+                    item.sched.startTime === enabledVisible[0].sched.startTime &&
+                    item.sched.endTime === enabledVisible[0].sched.endTime
+                );
+                const allVisibleEnabled =
+                  enabledVisible.length === visibleScheds.length;
+
                 if (block.kind !== "class") {
+                  if (uniformVisibleTime && allVisibleEnabled) {
+                    const uniform = enabledVisible[0].sched;
+                    return (
+                      <tr
+                        key={block.id}
+                        className="border-t border-dashed border-black/10"
+                      >
+                        <td className="sticky left-0 z-10 bg-white px-2 py-2.5 align-middle">
+                          <p className="font-mono text-[11px] text-[#9CA3AF] tabular-nums">
+                            {uniform.startTime}
+                          </p>
+                        </td>
+                        <td
+                          colSpan={visibleDays.length}
+                          className="px-2 py-1.5"
+                        >
+                          <div className="rounded-xl bg-diagonal-hatch px-4 py-1.5 flex items-center justify-between text-[11px] font-medium text-[#6B7280]">
+                            <span>
+                              {block.kind === "lunch"
+                                ? "Horario de Almuerzo"
+                                : block.label}
+                            </span>
+                            <span className="font-mono text-[#9CA3AF] tabular-nums">
+                              {uniform.startTime} – {uniform.endTime}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
                   return (
                     <tr
                       key={block.id}
                       className="border-t border-dashed border-black/10"
                     >
-                      <td className="sticky left-0 z-10 bg-white px-2 py-2.5 align-middle">
-                        <p className="font-mono text-[11px] text-[#9CA3AF] tabular-nums">
-                          {block.startTime}
+                      <td className="sticky left-0 z-10 bg-white px-2 py-2 align-middle">
+                        <p className="text-[10px] font-semibold text-[#9CA3AF]">
+                          {block.label}
                         </p>
                       </td>
-                      <td
-                        colSpan={visibleDays.length}
-                        className="px-2 py-1.5"
-                      >
-                        <div className="rounded-xl bg-diagonal-hatch px-4 py-1.5 flex items-center justify-between text-[11px] font-medium text-[#6B7280]">
-                          <span>
-                            {block.kind === "lunch"
-                              ? "Horario de Almuerzo"
-                              : block.label}
-                          </span>
-                          <span className="font-mono text-[#9CA3AF] tabular-nums">
-                            {block.startTime} – {block.endTime}
-                          </span>
-                        </div>
-                      </td>
+                      {visibleScheds.map(({ day, sched }) => (
+                        <td
+                          key={`${day.id}-${block.id}`}
+                          className="px-1.5 py-1.5 border-l border-dashed border-black/10"
+                        >
+                          {sched.enabled ? (
+                            <div className="rounded-xl bg-diagonal-hatch px-2.5 py-1.5 flex items-center justify-between gap-1 text-[10px] font-medium text-[#6B7280]">
+                              <span className="truncate">
+                                {block.kind === "lunch"
+                                  ? "Almuerzo"
+                                  : block.label}
+                              </span>
+                              <span className="font-mono text-[#9CA3AF] tabular-nums shrink-0">
+                                {sched.startTime}–{sched.endTime}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl bg-slate-50 px-2 py-1.5 text-center text-[10px] text-[#9CA3AF]">
+                              Sin pausa
+                            </div>
+                          )}
+                        </td>
+                      ))}
                     </tr>
                   );
                 }
@@ -739,18 +813,39 @@ export function TimetableView({
                     className="border-t border-dashed border-black/10"
                   >
                     <td className="sticky left-0 z-10 bg-white px-2 py-3 align-top">
-                      <p className="font-mono text-xs font-semibold text-[#6B7280] tabular-nums">
-                        {block.startTime}
-                      </p>
-                      <p className="font-mono text-[10px] text-[#9CA3AF] tabular-nums mt-0.5">
-                        {block.endTime}
-                      </p>
+                      {uniformVisibleTime ? (
+                        <>
+                          <p className="font-mono text-xs font-semibold text-[#6B7280] tabular-nums">
+                            {enabledVisible[0].sched.startTime}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#9CA3AF] tabular-nums mt-0.5">
+                            {enabledVisible[0].sched.endTime}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 inline-block">
+                          Según día
+                        </p>
+                      )}
                       <p className="text-[10px] font-medium text-[#9CA3AF] mt-1">
                         {block.label}
                       </p>
                     </td>
 
-                    {visibleDays.map((day) => {
+                    {visibleScheds.map(({ day, sched: daySched }) => {
+                      if (!daySched.enabled) {
+                        return (
+                          <td
+                            key={`${day.id}-${block.id}`}
+                            className="p-1.5 align-top border-l border-dashed border-black/10"
+                          >
+                            <div className="w-full min-h-[104px] rounded-2xl bg-diagonal-hatch border border-black/[0.04] p-2.5 flex items-center justify-center text-center text-[11px] font-medium text-[#9CA3AF]">
+                              Sin jornada
+                            </div>
+                          </td>
+                        );
+                      }
+
                       if (viewMode === "course" && selectedCourse) {
                         const entry = courseEntryMap.get(
                           `${day.id}|${block.id}`
@@ -806,7 +901,7 @@ export function TimetableView({
                                   <div>
                                     <div className="flex items-center justify-between gap-1">
                                       <span className="font-mono text-[10px] text-[#9CA3AF] tabular-nums">
-                                        {block.startTime}–{block.endTime}
+                                        {daySched.startTime}–{daySched.endTime}
                                       </span>
                                       <span className="font-mono text-[10px] font-semibold text-[#525866]">
                                         {subject.code}
@@ -845,13 +940,20 @@ export function TimetableView({
                                   )}
                                 </>
                               ) : (
-                                <span className="m-auto inline-flex items-center gap-1 text-[11px] text-[#9CA3AF]">
-                                  <Plus
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  <span>Asignar</span>
-                                </span>
+                                <div className="m-auto flex flex-col items-center gap-1 text-[#9CA3AF]">
+                                  {!uniformVisibleTime && (
+                                    <span className="font-mono text-[10px] tabular-nums">
+                                      {daySched.startTime}–{daySched.endTime}
+                                    </span>
+                                  )}
+                                  <span className="inline-flex items-center gap-1 text-[11px]">
+                                    <Plus
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Asignar</span>
+                                  </span>
+                                </div>
                               )}
                             </button>
                           </td>
@@ -906,40 +1008,52 @@ export function TimetableView({
                                 />
                                 <div>
                                   <div className="flex items-center justify-between gap-1">
+                                    <span className="font-mono text-[10px] text-[#9CA3AF] tabular-nums">
+                                      {daySched.startTime}–{daySched.endTime}
+                                    </span>
                                     <span className="font-mono text-[11px] font-bold text-[#111318]">
                                       {course.name}
                                     </span>
-                                    {entry.room && (
-                                      <span className="text-[10px] text-[#4B5563]">
-                                        {entry.room}
-                                      </span>
-                                    )}
                                   </div>
                                   <p className="font-display text-[13px] font-bold text-[#111318] leading-snug mt-1 line-clamp-2">
                                     {subject.name}
                                   </p>
                                 </div>
-                                <p
-                                  className={`text-[10px] font-semibold mt-2 ${
-                                    isPieMode
-                                      ? "text-[#92400E]"
-                                      : "text-[#6B7280]"
-                                  }`}
-                                >
-                                  {isPieMode
-                                    ? "Acompañamiento PIE"
-                                    : "Docente Titular"}
-                                </p>
+                                <div className="mt-2 flex items-center justify-between gap-1.5">
+                                  <p
+                                    className={`text-[10px] font-semibold ${
+                                      isPieMode
+                                        ? "text-[#92400E]"
+                                        : "text-[#6B7280]"
+                                    }`}
+                                  >
+                                    {isPieMode
+                                      ? "Acompañamiento PIE"
+                                      : "Docente Titular"}
+                                  </p>
+                                  {entry.room && (
+                                    <span className="text-[10px] text-[#4B5563] shrink-0">
+                                      {entry.room}
+                                    </span>
+                                  )}
+                                </div>
                               </button>
                             ) : (
                               <div
-                                className={`w-full min-h-[104px] rounded-2xl p-2.5 flex items-center justify-center text-center text-[11px] font-medium ${
+                                className={`w-full min-h-[104px] rounded-2xl p-2.5 flex flex-col items-center justify-center gap-0.5 text-center text-[11px] font-medium ${
                                   available
                                     ? "bg-[#DCFCE7]/35 text-[#14532D]"
                                     : "bg-diagonal-hatch text-[#9CA3AF]"
                                 }`}
                               >
-                                {available ? "Disponible" : "No asiste"}
+                                {!uniformVisibleTime && (
+                                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                                    {daySched.startTime}–{daySched.endTime}
+                                  </span>
+                                )}
+                                <span>
+                                  {available ? "Disponible" : "No asiste"}
+                                </span>
                               </div>
                             )}
                           </td>

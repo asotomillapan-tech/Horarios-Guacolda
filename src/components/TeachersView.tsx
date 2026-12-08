@@ -18,8 +18,12 @@ import {
   subjectMatchesPlan,
 } from "../types/schedule";
 import {
+  blockHasCustomDaySchedule,
+  getBlockScheduleForDay,
   getClassBlocks,
+  getClassBlocksForDay,
   getTeacherAssignedBlocks,
+  isBlockEnabledOnDay,
 } from "../utils/schedulerRules";
 import { exportTeacherSchedulePDF } from "../utils/exporters";
 
@@ -74,7 +78,8 @@ export function TeachersView({
   ).length;
 
   const openNewTeacher = (role: TeacherRole = "asignatura") => {
-    const allBlockIds = classBlocks.map((b) => b.id);
+    const idsForDay = (day: DayOfWeek) =>
+      getClassBlocksForDay(data.blocks, day).map((b) => b.id);
     setIsCreating(true);
     setEditingTeacher({
       id: `t-${Date.now()}`,
@@ -86,11 +91,11 @@ export function TeachersView({
       homeroomCourseId: null,
       maxWeeklyBlocks: 16,
       availability: {
-        lunes: [...allBlockIds],
-        martes: [...allBlockIds],
-        miercoles: [...allBlockIds],
-        jueves: [...allBlockIds],
-        viernes: [...allBlockIds],
+        lunes: idsForDay("lunes"),
+        martes: idsForDay("martes"),
+        miercoles: idsForDay("miercoles"),
+        jueves: idsForDay("jueves"),
+        viernes: idsForDay("viernes"),
       },
       notes: "",
     });
@@ -209,11 +214,20 @@ export function TeachersView({
                     data.entries,
                     teacher.id
                   ).length;
-                  const maxAvail = classBlocks.length * DAYS_OF_WEEK.length;
-                  const availCount = DAYS_OF_WEEK.reduce(
-                    (sum, d) => sum + (teacher.availability[d.id]?.length ?? 0),
+                  const maxAvail = DAYS_OF_WEEK.reduce(
+                    (sum, d) =>
+                      sum + getClassBlocksForDay(data.blocks, d.id).length,
                     0
                   );
+                  const availCount = DAYS_OF_WEEK.reduce((sum, d) => {
+                    const enabledIds = new Set(
+                      getClassBlocksForDay(data.blocks, d.id).map((b) => b.id)
+                    );
+                    const count = (teacher.availability[d.id] ?? []).filter(
+                      (id) => enabledIds.has(id)
+                    ).length;
+                    return sum + count;
+                  }, 0);
                   const activeDays = DAYS_OF_WEEK.filter(
                     (d) => (teacher.availability[d.id]?.length ?? 0) > 0
                   )
@@ -487,11 +501,15 @@ function TeacherEditorModal({
     day: DayOfWeek,
     mode: "all" | "morning" | "none"
   ) => {
+    const enabledOnDay = classBlocks
+      .filter((b) => isBlockEnabledOnDay(b, day))
+      .map((b) => b.id);
+    const enabledSet = new Set(enabledOnDay);
     const next =
       mode === "all"
-        ? classBlocks.map((b) => b.id)
+        ? enabledOnDay
         : mode === "morning"
-          ? [...morningIds]
+          ? morningIds.filter((id) => enabledSet.has(id))
           : [];
     setForm((prev) => ({
       ...prev,
@@ -829,17 +847,21 @@ function TeacherEditorModal({
                     <th className="px-3 py-2 text-left font-semibold text-slate-600">
                       Día
                     </th>
-                    {classBlocks.map((b) => (
-                      <th
-                        key={b.id}
-                        className="px-2 py-2 text-center font-semibold text-slate-600"
-                      >
-                        <div>{b.label}</div>
-                        <div className="font-mono text-[10px] font-normal text-slate-400 tabular-nums">
-                          {b.startTime}
-                        </div>
-                      </th>
-                    ))}
+                    {classBlocks.map((b) => {
+                      const custom = blockHasCustomDaySchedule(b);
+                      const mon = getBlockScheduleForDay(b, "lunes");
+                      return (
+                        <th
+                          key={b.id}
+                          className="px-2 py-2 text-center font-semibold text-slate-600"
+                        >
+                          <div>{b.label}</div>
+                          <div className="font-mono text-[10px] font-normal text-slate-400 tabular-nums">
+                            {custom ? "Según día" : mon.startTime}
+                          </div>
+                        </th>
+                      );
+                    })}
                     <th className="px-3 py-2 text-right font-semibold text-slate-600">
                       Atajo
                     </th>
@@ -854,9 +876,28 @@ function TeacherEditorModal({
                           {day.label}
                         </td>
                         {classBlocks.map((block) => {
+                          const enabledOnDay = isBlockEnabledOnDay(
+                            block,
+                            day.id
+                          );
+                          if (!enabledOnDay) {
+                            return (
+                              <td
+                                key={block.id}
+                                className="px-1.5 py-1.5 text-center"
+                              >
+                                <div className="w-full min-h-[40px] py-2 px-1.5 rounded text-[10px] font-medium bg-slate-50 border border-dashed border-slate-200 text-slate-400 flex items-center justify-center">
+                                  Sin jornada
+                                </div>
+                              </td>
+                            );
+                          }
                           const active = dayList.includes(block.id);
                           return (
-                            <td key={block.id} className="px-1.5 py-1.5 text-center">
+                            <td
+                              key={block.id}
+                              className="px-1.5 py-1.5 text-center"
+                            >
                               <button
                                 type="button"
                                 onClick={() => toggleBlock(day.id, block.id)}

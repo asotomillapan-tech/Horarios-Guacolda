@@ -3,10 +3,16 @@ import assert from "node:assert/strict";
 import { createInitialGuacoldaData } from "../data/seedGuacolda";
 import {
   autoGenerateSchedule,
+  blockHasCustomDaySchedule,
   deleteCourseFromSchoolData,
+  getBlockScheduleForDay,
   getCourseCoverageStats,
   getCurrentTimeInsertionIndex,
+  getDayTimeSpan,
+  getSortedBlocksForDay,
   parseTimeToMinutes,
+  shiftTimeString,
+  updateBlockDaySchedule,
   validateAssignment,
   validateFullSchedule,
 } from "./schedulerRules";
@@ -518,5 +524,119 @@ test("deleteCourseFromSchoolData cascades cleanly across requirements, entries, 
     deleteCourseFromSchoolData(singleCourseData, seed.courses[0].id),
     null,
     "Should block deleting the last remaining course"
+  );
+});
+
+test("per-day bell schedule helpers resolve independent weekday times, shifts, and spans", () => {
+  const seed = createInitialGuacoldaData();
+  const b1 = seed.blocks.find((b) => b.id === "b1")!;
+  const b6 = seed.blocks.find((b) => b.id === "b6")!;
+
+  assert.equal(blockHasCustomDaySchedule(b1), false);
+  assert.deepEqual(getBlockScheduleForDay(b1, "lunes"), {
+    startTime: "08:00",
+    endTime: "09:30",
+    enabled: true,
+  });
+
+  // Shift Monday start to 08:30 without affecting Tuesday..Friday
+  const customB1 = updateBlockDaySchedule(b1, "lunes", {
+    startTime: "08:30",
+    endTime: "10:00",
+  });
+  assert.equal(blockHasCustomDaySchedule(customB1), true);
+  assert.equal(getBlockScheduleForDay(customB1, "lunes").startTime, "08:30");
+  assert.equal(getBlockScheduleForDay(customB1, "martes").startTime, "08:00");
+
+  // Disable b6 on Viernes (early exit)
+  const customB6 = updateBlockDaySchedule(b6, "viernes", { enabled: false });
+  const customBlocks = seed.blocks.map((b) =>
+    b.id === "b1" ? customB1 : b.id === "b6" ? customB6 : b
+  );
+
+  const mondayBlocks = getSortedBlocksForDay(customBlocks, "lunes");
+  const fridayBlocks = getSortedBlocksForDay(customBlocks, "viernes");
+  assert.equal(mondayBlocks[0].startTime, "08:30");
+  assert.ok(mondayBlocks.some((b) => b.id === "b6"));
+  assert.ok(!fridayBlocks.some((b) => b.id === "b6"));
+
+  const monSpan = getDayTimeSpan(customBlocks, "lunes")!;
+  const friSpan = getDayTimeSpan(customBlocks, "viernes")!;
+  assert.equal(monSpan.startTime, "08:30");
+  assert.equal(friSpan.startTime, "08:00");
+  assert.ok(friSpan.pedagogicalHours < monSpan.pedagogicalHours);
+
+  assert.equal(shiftTimeString("08:30", -15), "08:15");
+  assert.equal(shiftTimeString("17:25", 15), "17:40");
+  assert.equal(shiftTimeString("00:05", -15), null);
+  assert.equal(shiftTimeString("23:50", 15), null);
+});
+
+test("validateAssignment and autoGenerateSchedule respect disabled weekday blocks and normalizeSchoolData preserves daySchedules", () => {
+  const seed = createInitialGuacoldaData();
+  const customBlocks = seed.blocks.map((b) =>
+    b.id === "b6"
+      ? updateBlockDaySchedule(b, "viernes", { enabled: false })
+      : b.id === "b1"
+        ? updateBlockDaySchedule(b, "viernes", {
+            startTime: "09:00",
+            endTime: "10:30",
+          })
+        : b
+  );
+
+  const dataWithCustomBell = { ...seed, blocks: customBlocks, entries: [] };
+
+  // Direct assignment onto disabled Friday b6 must fail with BLOCK_DISABLED_ON_DAY
+  const violations = validateAssignment(dataWithCustomBell, {
+    courseId: "1A",
+    day: "viernes",
+    blockId: "b6",
+    subjectId: "sub-len",
+    teacherId: "t-len-1",
+  });
+  assert.ok(
+    violations.some((v) => v.code === "BLOCK_DISABLED_ON_DAY"),
+    "Should reject scheduling onto a block disabled on Viernes"
+  );
+
+  // Auto-generator must never place any class on viernes b6
+  const generated = autoGenerateSchedule(dataWithCustomBell);
+  assert.equal(
+    generated.entries.some((e) => e.day === "viernes" && e.blockId === "b6"),
+    false,
+    "autoGenerateSchedule must skip disabled day-blocks"
+  );
+  const fullErrors = validateFullSchedule({
+    ...dataWithCustomBell,
+    entries: generated.entries,
+  }).filter((v) => v.severity === "error");
+  assert.equal(fullErrors.length, 0);
+
+  // Storage normalization preserves valid daySchedules and strips malformed day keys
+  const rawWithBadKey = {
+    ...dataWithCustomBell,
+    blocks: customBlocks.map((b) =>
+      b.id === "b1"
+        ? {
+            ...b,
+            daySchedules: {
+              ...(b.daySchedules ?? {}),
+              domingo: { startTime: "10:00", endTime: "11:00", enabled: true },
+            },
+          }
+        : b
+    ),
+  };
+  const normalized = normalizeSchoolData(rawWithBadKey);
+  assert.ok(normalized);
+  const normB1 = normalized.blocks.find((b) => b.id === "b1")!;
+  const normB6 = normalized.blocks.find((b) => b.id === "b6")!;
+  assert.equal(getBlockScheduleForDay(normB1, "viernes").startTime, "09:00");
+  assert.equal(getBlockScheduleForDay(normB6, "viernes").enabled, false);
+  assert.equal(
+    "domingo" in (normB1.daySchedules ?? {}),
+    false,
+    "Invalid weekday key should be stripped during normalization"
   );
 });

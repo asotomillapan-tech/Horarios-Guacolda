@@ -9,6 +9,8 @@ import {
   Teacher,
 } from "../types/schedule";
 import {
+  blockHasCustomDaySchedule,
+  getBlockScheduleForDay,
   getHomeroomTeacherForCourse,
   getSortedBlocks,
   getTeacherAssignedBlocks,
@@ -77,17 +79,44 @@ export function buildCourseMatrixRows(
   }
 
   return sortedBlocks.map((block) => {
-    const timeLabel = `${block.label}\n${block.startTime} - ${block.endTime}`;
+    const customDay = blockHasCustomDaySchedule(block);
+    const uniformSched = getBlockScheduleForDay(block, "lunes");
+    const timeLabel = customDay
+      ? `${block.label}\n(Según día)`
+      : `${block.label}\n${uniformSched.startTime} - ${uniformSched.endTime}`;
+
     if (block.kind !== "class") {
       const pauseText = block.kind === "lunch" ? "ALMUERZO" : "RECREO";
-      return [timeLabel, pauseText, pauseText, pauseText, pauseText, pauseText];
+      if (!customDay) {
+        return [
+          timeLabel,
+          pauseText,
+          pauseText,
+          pauseText,
+          pauseText,
+          pauseText,
+        ];
+      }
+      return [
+        timeLabel,
+        ...DAYS_OF_WEEK.map((day) => {
+          const sched = getBlockScheduleForDay(block, day.id);
+          if (!sched.enabled) return "Sin jornada";
+          return `${pauseText}\n${sched.startTime} - ${sched.endTime}`;
+        }),
+      ];
     }
 
     const row: string[] = [timeLabel];
     for (const day of DAYS_OF_WEEK) {
+      const sched = getBlockScheduleForDay(block, day.id);
+      if (!sched.enabled) {
+        row.push("Sin jornada");
+        continue;
+      }
       const entry = entryMap.get(`${day.id}:${block.id}`);
       if (!entry) {
-        row.push("—");
+        row.push(customDay ? `${sched.startTime} - ${sched.endTime}\n—` : "—");
         continue;
       }
       const subject = subjectMap.get(entry.subjectId);
@@ -96,10 +125,14 @@ export function buildCourseMatrixRows(
         ? teacherMap.get(entry.supportTeacherId)
         : undefined;
 
-      const lines = [
+      const lines: string[] = [];
+      if (customDay) {
+        lines.push(`${sched.startTime} - ${sched.endTime}`);
+      }
+      lines.push(
         subject?.name ?? entry.subjectId,
-        teacher?.name ?? entry.teacherId,
-      ];
+        teacher?.name ?? entry.teacherId
+      );
       if (support) {
         lines.push(`PIE: ${support.name}`);
       }
@@ -131,19 +164,49 @@ export function buildTeacherMatrixRows(
   }
 
   return sortedBlocks.map((block) => {
-    const timeLabel = `${block.label}\n${block.startTime} - ${block.endTime}`;
+    const customDay = blockHasCustomDaySchedule(block);
+    const uniformSched = getBlockScheduleForDay(block, "lunes");
+    const timeLabel = customDay
+      ? `${block.label}\n(Según día)`
+      : `${block.label}\n${uniformSched.startTime} - ${uniformSched.endTime}`;
+
     if (block.kind !== "class") {
       const pauseText = block.kind === "lunch" ? "ALMUERZO" : "RECREO";
-      return [timeLabel, pauseText, pauseText, pauseText, pauseText, pauseText];
+      if (!customDay) {
+        return [
+          timeLabel,
+          pauseText,
+          pauseText,
+          pauseText,
+          pauseText,
+          pauseText,
+        ];
+      }
+      return [
+        timeLabel,
+        ...DAYS_OF_WEEK.map((day) => {
+          const sched = getBlockScheduleForDay(block, day.id);
+          if (!sched.enabled) return "Sin jornada";
+          return `${pauseText}\n${sched.startTime} - ${sched.endTime}`;
+        }),
+      ];
     }
 
     const row: string[] = [timeLabel];
     for (const day of DAYS_OF_WEEK) {
+      const sched = getBlockScheduleForDay(block, day.id);
+      if (!sched.enabled) {
+        row.push("Sin jornada");
+        continue;
+      }
       const available = (teacher.availability[day.id] ?? []).includes(block.id);
       const entry = entryMap.get(`${day.id}:${block.id}`);
 
       if (!entry) {
-        row.push(available ? "Disponible" : "No asiste");
+        const status = available ? "Disponible" : "No asiste";
+        row.push(
+          customDay ? `${sched.startTime} - ${sched.endTime}\n${status}` : status
+        );
         continue;
       }
 
@@ -151,11 +214,15 @@ export function buildTeacherMatrixRows(
       const subject = subjectMap.get(entry.subjectId);
       const isSupport = entry.supportTeacherId === teacher.id;
 
-      const lines = [
+      const lines: string[] = [];
+      if (customDay) {
+        lines.push(`${sched.startTime} - ${sched.endTime}`);
+      }
+      lines.push(
         `${course?.name ?? entry.courseId} · ${subject?.code ?? ""}`,
         subject?.name ?? entry.subjectId,
-        isSupport ? "Acompañamiento PIE" : "Docente Titular",
-      ];
+        isSupport ? "Acompañamiento PIE" : "Docente Titular"
+      );
       if (entry.room) lines.push(entry.room);
       row.push(lines.join("\n"));
     }
@@ -226,12 +293,22 @@ function renderScheduleAutoTable(
     },
     didParseCell(hookData) {
       if (hookData.section !== "body") return;
-      if (hookData.cell.raw === "RECREO" || hookData.cell.raw === "ALMUERZO") {
+      const rawText = String(hookData.cell.raw ?? "");
+      if (
+        rawText === "RECREO" ||
+        rawText === "ALMUERZO" ||
+        rawText.startsWith("RECREO\n") ||
+        rawText.startsWith("ALMUERZO\n")
+      ) {
         hookData.cell.styles.fillColor = [241, 245, 249];
         hookData.cell.styles.textColor = [100, 116, 139];
         hookData.cell.styles.halign = "center";
         hookData.cell.styles.fontStyle = "bold";
-      } else if (highlightUnavailable && hookData.cell.raw === "No asiste") {
+      } else if (
+        rawText === "Sin jornada" ||
+        (highlightUnavailable &&
+          (rawText === "No asiste" || rawText.endsWith("\nNo asiste")))
+      ) {
         hookData.cell.styles.fillColor = [248, 250, 252];
         hookData.cell.styles.textColor = [148, 163, 184];
         hookData.cell.styles.halign = "center";
@@ -497,12 +574,13 @@ export async function exportSchoolWorkbookExcel(
     const support = e.supportTeacherId
       ? teacherMap.get(e.supportTeacherId)
       : undefined;
+    const daySched = block ? getBlockScheduleForDay(block, e.day) : null;
     return {
       Curso: course?.name ?? e.courseId,
       Especialidad: course ? SPECIALTY_LABELS[course.specialty] : "",
       Día: dayMap.get(e.day) ?? e.day,
       Bloque: block?.label ?? e.blockId,
-      Horario: block ? `${block.startTime} - ${block.endTime}` : "",
+      Horario: daySched ? `${daySched.startTime} - ${daySched.endTime}` : "",
       "Hrs Ped.": block?.pedagogicalHours ?? 2,
       Asignatura: subject?.name ?? e.subjectId,
       "Profesor Titular": teacher?.name ?? e.teacherId,

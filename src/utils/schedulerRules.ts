@@ -1,6 +1,7 @@
 import {
   Course,
   DAYS_OF_WEEK,
+  DayBlockSchedule,
   DayOfWeek,
   RuleViolation,
   ScheduleEntry,
@@ -20,6 +21,119 @@ export function getClassBlocks(blocks: TimeBlock[]): TimeBlock[] {
 
 export function getSortedBlocks(blocks: TimeBlock[]): TimeBlock[] {
   return [...blocks].sort((a, b) => a.order - b.order);
+}
+
+export function getBlockScheduleForDay(
+  block: TimeBlock,
+  day: DayOfWeek
+): { startTime: string; endTime: string; enabled: boolean } {
+  const override = block.daySchedules?.[day];
+  return {
+    startTime: override?.startTime || block.startTime,
+    endTime: override?.endTime || block.endTime,
+    enabled: override?.enabled !== false,
+  };
+}
+
+export function isBlockEnabledOnDay(
+  block: TimeBlock,
+  day: DayOfWeek
+): boolean {
+  return getBlockScheduleForDay(block, day).enabled;
+}
+
+export function getSortedBlocksForDay(
+  blocks: TimeBlock[],
+  day: DayOfWeek
+): TimeBlock[] {
+  return getSortedBlocks(blocks)
+    .map((block) => {
+      const sched = getBlockScheduleForDay(block, day);
+      return {
+        block: {
+          ...block,
+          startTime: sched.startTime,
+          endTime: sched.endTime,
+        },
+        enabled: sched.enabled,
+      };
+    })
+    .filter((item) => item.enabled)
+    .map((item) => item.block);
+}
+
+export function getClassBlocksForDay(
+  blocks: TimeBlock[],
+  day: DayOfWeek
+): TimeBlock[] {
+  return getSortedBlocksForDay(blocks, day).filter((b) => b.kind === "class");
+}
+
+export function blockHasCustomDaySchedule(block: TimeBlock): boolean {
+  const schedules = DAYS_OF_WEEK.map((d) =>
+    getBlockScheduleForDay(block, d.id)
+  );
+  if (schedules.some((s) => !s.enabled)) return true;
+  const first = schedules[0];
+  return schedules.some(
+    (s) => s.startTime !== first.startTime || s.endTime !== first.endTime
+  );
+}
+
+export function getDayTimeSpan(
+  blocks: TimeBlock[],
+  day: DayOfWeek
+): {
+  startTime: string;
+  endTime: string;
+  classBlockCount: number;
+  pedagogicalHours: number;
+} | null {
+  const activeBlocks = getSortedBlocksForDay(blocks, day);
+  if (activeBlocks.length === 0) return null;
+  const classBlocks = activeBlocks.filter((b) => b.kind === "class");
+  return {
+    startTime: activeBlocks[0].startTime,
+    endTime: activeBlocks[activeBlocks.length - 1].endTime,
+    classBlockCount: classBlocks.length,
+    pedagogicalHours: classBlocks.reduce(
+      (sum, b) => sum + b.pedagogicalHours,
+      0
+    ),
+  };
+}
+
+export function updateBlockDaySchedule(
+  block: TimeBlock,
+  day: DayOfWeek,
+  patch: Partial<DayBlockSchedule>
+): TimeBlock {
+  const current = getBlockScheduleForDay(block, day);
+  const nextForDay: DayBlockSchedule = {
+    startTime: patch.startTime ?? current.startTime,
+    endTime: patch.endTime ?? current.endTime,
+    enabled: patch.enabled ?? current.enabled,
+  };
+  return {
+    ...block,
+    daySchedules: {
+      ...(block.daySchedules ?? {}),
+      [day]: nextForDay,
+    },
+  };
+}
+
+export function shiftTimeString(
+  hhmm: string,
+  deltaMinutes: number
+): string | null {
+  const mins = parseTimeToMinutes(hhmm);
+  if (mins === null) return null;
+  const next = mins + deltaMinutes;
+  if (next < 0 || next >= 24 * 60) return null;
+  const hh = String(Math.floor(next / 60)).padStart(2, "0");
+  const mm = String(next % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
 }
 
 export function parseTimeToMinutes(hhmm: string): number | null {
@@ -142,13 +256,31 @@ export interface AssignmentCandidate {
  * 6. Correct jefatura subject for grade (1º-2º vs 3º-4º)
  */
 export function validateAssignment(
-  data: Pick<SchoolData, "courses" | "subjects" | "teachers" | "entries">,
+  data: Pick<SchoolData, "courses" | "subjects" | "teachers" | "entries"> & {
+    blocks?: TimeBlock[];
+  },
   candidate: AssignmentCandidate
 ): RuleViolation[] {
   const violations: RuleViolation[] = [];
   const course = data.courses.find((c) => c.id === candidate.courseId);
   const subject = data.subjects.find((s) => s.id === candidate.subjectId);
   const teacher = data.teachers.find((t) => t.id === candidate.teacherId);
+  const block = data.blocks?.find((b) => b.id === candidate.blockId);
+
+  if (block && !isBlockEnabledOnDay(block, candidate.day)) {
+    const dayLabel =
+      DAYS_OF_WEEK.find((d) => d.id === candidate.day)?.label ?? candidate.day;
+    violations.push({
+      code: "BLOCK_DISABLED_ON_DAY",
+      severity: "error",
+      message: `${block.label} no tiene jornada habilitada el día ${dayLabel}.`,
+      entryId: candidate.id,
+      courseId: candidate.courseId,
+      day: candidate.day,
+      blockId: candidate.blockId,
+      teacherId: candidate.teacherId,
+    });
+  }
 
   const otherEntries = data.entries.filter((entry) => {
     if (candidate.id && entry.id === candidate.id) return false;
@@ -590,7 +722,15 @@ export function autoGenerateSchedule(
 
     const teacher = data.teachers.find((t) => t.id === teacherId);
     const availabilityCount = teacher
-      ? days.reduce((acc, d) => acc + (teacher.availability[d]?.length ?? 0), 0)
+      ? days.reduce(
+          (acc, d) =>
+            acc +
+            (teacher.availability[d] ?? []).filter((bid) => {
+              const blk = classBlocks.find((b) => b.id === bid);
+              return blk ? isBlockEnabledOnDay(blk, d) : false;
+            }).length,
+          0
+        )
       : 30;
 
     const isJef = isJefaturaSubject(subject);
@@ -617,9 +757,11 @@ export function autoGenerateSchedule(
         ? days.reduce(
             (acc, d) =>
               acc +
-              (teacher.availability[d] ?? []).filter(
-                (bid) => blockHoursMap.get(bid) === 1
-              ).length,
+              (teacher.availability[d] ?? []).filter((bid) => {
+                if (blockHoursMap.get(bid) !== 1) return false;
+                const blk = classBlocks.find((b) => b.id === bid);
+                return blk ? isBlockEnabledOnDay(blk, d) : false;
+              }).length,
             0
           )
         : 5;
@@ -715,6 +857,7 @@ export function autoGenerateSchedule(
         : eligibleBlocks;
 
       for (const block of orderedBlocks) {
+        if (!isBlockEnabledOnDay(block, day)) continue;
         const occupied = workingEntries.some(
           (e) =>
             e.courseId === task.courseId &&
@@ -754,6 +897,7 @@ export function autoGenerateSchedule(
       // Single-move relocation repair pass preserving block pedagogicalHours
       outerRepair: for (const day of rankedDays) {
         for (const block of eligibleBlocks) {
+          if (!isBlockEnabledOnDay(block, day)) continue;
           const blockerIdx = workingEntries.findIndex(
             (e) =>
               e.courseId === task.courseId &&
@@ -792,6 +936,7 @@ export function autoGenerateSchedule(
           const withCandidate = [...withoutBlocker, candidate];
           for (const altDay of days) {
             for (const altBlock of blockerEligibleBlocks) {
+              if (!isBlockEnabledOnDay(altBlock, altDay)) continue;
               const altOccupied = withCandidate.some(
                 (e) =>
                   e.courseId === blocker.courseId &&

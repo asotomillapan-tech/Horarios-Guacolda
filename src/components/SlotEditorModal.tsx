@@ -10,6 +10,7 @@ import {
   subjectMatchesPlan,
 } from "../types/schedule";
 import {
+  getBlockScheduleForDay,
   getDefaultRoomForSubject,
   getExpectedJefaturaKindForGrade,
   getHomeroomTeacherForCourse,
@@ -154,6 +155,7 @@ export function SlotEditorModal({
 
   const hardErrors = violations.filter((v) => v.severity === "error");
   const dayLabel = DAYS_OF_WEEK.find((d) => d.id === day)?.label ?? day;
+  const daySched = getBlockScheduleForDay(block, day);
   const homeroomTeacher = getHomeroomTeacherForCourse(data.teachers, course.id);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -191,7 +193,7 @@ export function SlotEditorModal({
               {existingEntry ? "Editar bloque de clase" : "Asignar bloque de clase"}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              {course.name} · {dayLabel} · {block.label} ({block.startTime}–{block.endTime})
+              {course.name} · {dayLabel} · {block.label} ({daySched.startTime}–{daySched.endTime})
             </p>
           </div>
           <button

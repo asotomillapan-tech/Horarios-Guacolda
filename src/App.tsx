@@ -38,7 +38,7 @@ import {
 import {
   autoGenerateSchedule,
   deleteCourseFromSchoolData,
-  getClassBlocks,
+  getClassBlocksForDay,
   validateFullSchedule,
 } from "./utils/schedulerRules";
 import { AppShell } from "./components/AppShell";
@@ -483,26 +483,45 @@ export default function App() {
 
   const handleUpdateBlocks = (nextBlocks: TimeBlock[]) => {
     setData((prev) => {
-      const prevClassIds = new Set(getClassBlocks(prev.blocks).map((b) => b.id));
-      const nextClassIds = getClassBlocks(nextBlocks).map((b) => b.id);
-      const nextClassSet = new Set(nextClassIds);
-      const addedBlockIds = nextClassIds.filter((id) => !prevClassIds.has(id));
+      const prevClassIdsByDay = new Map(
+        DAYS_OF_WEEK.map((d) => [
+          d.id,
+          new Set(getClassBlocksForDay(prev.blocks, d.id).map((b) => b.id)),
+        ])
+      );
+      const nextClassIdsByDay = new Map(
+        DAYS_OF_WEEK.map((d) => [
+          d.id,
+          getClassBlocksForDay(nextBlocks, d.id).map((b) => b.id),
+        ])
+      );
+      const nextClassSetByDay = new Map(
+        DAYS_OF_WEEK.map((d) => [d.id, new Set(nextClassIdsByDay.get(d.id) ?? [])])
+      );
 
       const nextTeachers = prev.teachers.map((t) => {
         const nextAvail = { ...t.availability };
         for (const day of DAYS_OF_WEEK) {
+          const prevDaySet = prevClassIdsByDay.get(day.id) ?? new Set<string>();
+          const nextDayIds = nextClassIdsByDay.get(day.id) ?? [];
+          const nextDaySet = nextClassSetByDay.get(day.id) ?? new Set<string>();
+          const addedOnDay = nextDayIds.filter((id) => !prevDaySet.has(id));
+
           const filtered = (nextAvail[day.id] ?? []).filter((id) =>
-            nextClassSet.has(id)
+            nextDaySet.has(id)
           );
+          const hadAvailabilityOnDay = (t.availability[day.id] ?? []).length > 0;
           const extended =
-            filtered.length > 0 ? [...filtered, ...addedBlockIds] : filtered;
+            hadAvailabilityOnDay && addedOnDay.length > 0
+              ? [...filtered, ...addedOnDay]
+              : filtered;
           nextAvail[day.id] = Array.from(new Set(extended));
         }
         return { ...t, availability: nextAvail };
       });
 
       const nextEntries = prev.entries.filter((e) =>
-        nextClassSet.has(e.blockId)
+        (nextClassSetByDay.get(e.day) ?? new Set<string>()).has(e.blockId)
       );
 
       return {

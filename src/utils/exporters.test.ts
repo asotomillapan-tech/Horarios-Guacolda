@@ -59,3 +59,40 @@ test("export filenames are sanitized and distinct for courses and teachers", () 
     "Horario_Docente_Prof_Carlos_Perez.xlsx"
   );
 });
+
+test("buildCourseMatrixRows and buildTeacherMatrixRows reflect per-day block times and Sin jornada", () => {
+  const data = createInitialGuacoldaData();
+  const customBlocks = data.blocks.map((b) => {
+    if (b.id === "b1") {
+      return {
+        ...b,
+        daySchedules: {
+          viernes: { startTime: "09:00", endTime: "10:30", enabled: true },
+        },
+      };
+    }
+    if (b.id === "b6") {
+      return {
+        ...b,
+        daySchedules: {
+          viernes: { startTime: b.startTime, endTime: b.endTime, enabled: false },
+        },
+      };
+    }
+    return b;
+  });
+  const customData = { ...data, blocks: customBlocks };
+
+  const courseRows = buildCourseMatrixRows(customData, customData.courses[0]);
+  const b1Row = courseRows[0];
+  assert.ok(b1Row[0].includes("Según día"));
+  assert.ok(b1Row[1].includes("08:00 - 09:30"));
+  assert.ok(b1Row[5].includes("09:00 - 10:30"));
+
+  const b6Row = courseRows[courseRows.length - 1];
+  assert.equal(b6Row[5], "Sin jornada");
+
+  const teacherRows = buildTeacherMatrixRows(customData, customData.teachers[0]);
+  assert.equal(teacherRows[teacherRows.length - 1][5], "Sin jornada");
+  assert.ok(teacherRows[0][5].includes("09:00 - 10:30"));
+});
