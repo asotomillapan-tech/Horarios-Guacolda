@@ -37,6 +37,7 @@ import {
 } from "./utils/storage";
 import {
   autoGenerateSchedule,
+  deleteCourseFromSchoolData,
   getClassBlocks,
   validateFullSchedule,
 } from "./utils/schedulerRules";
@@ -465,6 +466,21 @@ export default function App() {
     );
   };
 
+  const handleDeleteCourse = (courseId: string): boolean => {
+    const current = dataRef.current;
+    const target = current.courses.find((c) => c.id === courseId);
+    if (!target) return false;
+    if (current.courses.length <= 1) {
+      showNotice("Debe mantenerse al menos un curso en el establecimiento.");
+      return false;
+    }
+    setData((prev) => deleteCourseFromSchoolData(prev, courseId) ?? prev);
+    showNotice(
+      `Curso ${target.name} eliminado junto con su horario y asignaciones.`
+    );
+    return true;
+  };
+
   const handleUpdateBlocks = (nextBlocks: TimeBlock[]) => {
     setData((prev) => {
       const prevClassIds = new Set(getClassBlocks(prev.blocks).map((b) => b.id));
@@ -602,6 +618,7 @@ export default function App() {
                     onRemoveRequirement={handleRemoveRequirement}
                     onAddCourse={handleAddCourse}
                     onUpdateCourse={handleUpdateCourse}
+                    onDeleteCourse={handleDeleteCourse}
                   />
                 }
               />

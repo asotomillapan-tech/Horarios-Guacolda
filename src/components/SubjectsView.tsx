@@ -28,6 +28,7 @@ interface SubjectsViewProps {
   onRemoveRequirement: (courseId: string, subjectId: string) => void;
   onAddCourse: (course: Course) => boolean | void;
   onUpdateCourse: (course: Course) => void;
+  onDeleteCourse: (courseId: string) => boolean | void;
 }
 
 const ACCENT_OPTIONS = [
@@ -73,6 +74,7 @@ export function SubjectsView({
   onRemoveRequirement,
   onAddCourse,
   onUpdateCourse,
+  onDeleteCourse,
 }: SubjectsViewProps) {
   const [subTab, setSubTab] = useState<"curriculum" | "catalog">("curriculum");
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
@@ -104,6 +106,7 @@ export function SubjectsView({
 
   // Edit existing course state
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [confirmDeleteCourse, setConfirmDeleteCourse] = useState(false);
   const [confirmDeleteSubjectId, setConfirmDeleteSubjectId] = useState<
     string | null
   >(null);
@@ -268,6 +271,18 @@ export function SubjectsView({
       room: editingCourse.room.trim() || `Sala ${editingCourse.grade}01`,
     });
     setEditingCourse(null);
+  };
+
+  const handleConfirmDeleteSelectedCourse = () => {
+    if (!selectedCourse || data.courses.length <= 1) return;
+    const nextCourse = data.courses.find((c) => c.id !== selectedCourse.id);
+    const deleted = onDeleteCourse(selectedCourse.id);
+    if (deleted === false) return;
+    if (nextCourse) {
+      setSelectedCourseId(nextCourse.id);
+    }
+    setEditingCourse(null);
+    setConfirmDeleteCourse(false);
   };
 
   const totalWeeklyHours = courseReqs.reduce(
@@ -461,6 +476,7 @@ export function SubjectsView({
                       onClick={() => {
                         setSelectedCourseId(course.id);
                         setEditingCourse(null);
+                        setConfirmDeleteCourse(false);
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
                         active
@@ -474,8 +490,8 @@ export function SubjectsView({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-                <span className="font-mono tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="font-mono tabular-nums mr-1">
                   {SPECIALTY_LABELS[selectedCourse.specialty]} · {selectedCourse.room} ·{" "}
                   {selectedCourse.grade >= 3
                     ? `General ${planGeneralHours}h + Especialidad ${specialtyHours}h = ${totalWeeklyHours} hrs/sem`
@@ -485,6 +501,7 @@ export function SubjectsView({
                   type="button"
                   onClick={() => {
                     setShowAddCourse(false);
+                    setConfirmDeleteCourse(false);
                     setEditingCourse(
                       editingCourse?.id === selectedCourse.id
                         ? null
@@ -497,6 +514,48 @@ export function SubjectsView({
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Editar curso</span>
                 </button>
+                {confirmDeleteCourse ? (
+                  <span className="inline-flex items-center gap-1.5 pl-1">
+                    <button
+                      type="button"
+                      onClick={handleConfirmDeleteSelectedCourse}
+                      className="px-2.5 py-1.5 rounded-md bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] whitespace-nowrap"
+                    >
+                      Confirmar eliminación
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCourse(false)}
+                      className="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap"
+                    >
+                      Cancelar
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={data.courses.length <= 1}
+                    onClick={() => {
+                      setShowAddCourse(false);
+                      setEditingCourse(null);
+                      setConfirmDeleteCourse(true);
+                    }}
+                    aria-label={
+                      data.courses.length <= 1
+                        ? "Debe mantenerse al menos un curso en el establecimiento"
+                        : `Eliminar curso ${selectedCourse.name}`
+                    }
+                    title={
+                      data.courses.length <= 1
+                        ? "Debe mantenerse al menos un curso en el establecimiento"
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Eliminar curso</span>
+                  </button>
+                )}
               </div>
             </div>
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createInitialGuacoldaData } from "../data/seedGuacolda";
 import {
   autoGenerateSchedule,
+  deleteCourseFromSchoolData,
   getCourseCoverageStats,
   getCurrentTimeInsertionIndex,
   parseTimeToMinutes,
@@ -482,4 +483,40 @@ test("normalizeSchoolData rejects empty blocks/courses and repairs missing teach
   assert.deepEqual(repaired.teachers[0].availability.lunes, ["b1"]);
   assert.deepEqual(repaired.teachers[0].availability.martes, expectedClassIds);
   assert.deepEqual(repaired.teachers[0].availability.viernes, expectedClassIds);
+});
+
+test("deleteCourseFromSchoolData cascades cleanly across requirements, entries, and teachers and blocks deleting the last course", () => {
+  const seed = createInitialGuacoldaData();
+  const afterDelete = deleteCourseFromSchoolData(seed, "4D");
+  assert.ok(afterDelete, "Should delete existing course 4D");
+  assert.equal(afterDelete.courses.length, seed.courses.length - 1);
+  assert.ok(!afterDelete.courses.some((c) => c.id === "4D"));
+  assert.ok(!afterDelete.requirements.some((r) => r.courseId === "4D"));
+  assert.ok(!afterDelete.entries.some((e) => e.courseId === "4D"));
+
+  const formerHomeroom = afterDelete.teachers.find((t) => t.id === "t-par-1");
+  assert.ok(formerHomeroom);
+  assert.equal(formerHomeroom.homeroomCourseId, null);
+  assert.ok(!formerHomeroom.courseIds.includes("4D"));
+  assert.ok(
+    afterDelete.teachers.every((t) => !t.courseIds.includes("4D")),
+    "No teacher should retain deleted courseId"
+  );
+
+  const errors = validateFullSchedule(afterDelete).filter(
+    (v) => v.severity === "error"
+  );
+  assert.equal(errors.length, 0, "Remaining schedule should stay valid");
+  assert.ok(normalizeSchoolData(afterDelete), "Result should remain normalizable");
+
+  // Unknown course id returns null
+  assert.equal(deleteCourseFromSchoolData(seed, "NO_EXISTE"), null);
+
+  // Refuses deleting the last remaining course
+  const singleCourseData = { ...seed, courses: [seed.courses[0]] };
+  assert.equal(
+    deleteCourseFromSchoolData(singleCourseData, seed.courses[0].id),
+    null,
+    "Should block deleting the last remaining course"
+  );
 });

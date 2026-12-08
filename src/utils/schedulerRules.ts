@@ -832,3 +832,29 @@ export function autoGenerateSchedule(
     placedCount,
   };
 }
+
+/**
+ * Deletes a course and cleans up all associated requirements, timetable entries,
+ * teacher homeroom links, and teacher course assignments.
+ * Returns `null` if the course does not exist or if it is the last remaining course.
+ */
+export function deleteCourseFromSchoolData(
+  data: SchoolData,
+  courseId: string
+): SchoolData | null {
+  if (data.courses.length <= 1) return null;
+  if (!data.courses.some((c) => c.id === courseId)) return null;
+
+  return {
+    ...data,
+    courses: data.courses.filter((c) => c.id !== courseId),
+    requirements: data.requirements.filter((r) => r.courseId !== courseId),
+    entries: data.entries.filter((e) => e.courseId !== courseId),
+    teachers: data.teachers.map((t) => ({
+      ...t,
+      homeroomCourseId:
+        t.homeroomCourseId === courseId ? null : t.homeroomCourseId,
+      courseIds: (t.courseIds ?? []).filter((cid) => cid !== courseId),
+    })),
+  };
+}

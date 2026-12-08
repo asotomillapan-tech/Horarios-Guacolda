@@ -149,14 +149,19 @@ export function AuditReportsView({
     });
   }, [data.teachers, data.courses, teacherSearch]);
 
+  const effectiveEvalScope =
+    evalScope === "all" || data.courses.some((c) => c.id === evalScope)
+      ? evalScope
+      : "all";
+
   const buildScheduleSummaryPayload = () => {
     const classBlocks = getClassBlocks(data.blocks);
     const lateBlockIds = new Set(classBlocks.slice(-2).map((b) => b.id));
 
     const targetCourses =
-      evalScope === "all"
+      effectiveEvalScope === "all"
         ? data.courses
-        : data.courses.filter((c) => c.id === evalScope);
+        : data.courses.filter((c) => c.id === effectiveEvalScope);
 
     const courseSummaries = targetCourses.map((course) => {
       const cov = getCourseCoverageStats(data, course.id);
@@ -230,7 +235,7 @@ export function AuditReportsView({
     setEvalLoading(true);
     setEvalError(null);
     try {
-      const scopeCourse = data.courses.find((c) => c.id === evalScope);
+      const scopeCourse = data.courses.find((c) => c.id === effectiveEvalScope);
       const scopeLabel = scopeCourse
         ? `${scopeCourse.name} (${SPECIALTY_LABELS[scopeCourse.specialty]})`
         : "Establecimiento completo (1º a 4º Medio)";
@@ -780,7 +785,7 @@ export function AuditReportsView({
             </label>
             <select
               id="eval-scope"
-              value={evalScope}
+              value={effectiveEvalScope}
               onChange={(e) => setEvalScope(e.target.value)}
               className="min-h-[38px] rounded-xl border border-black/10 bg-[#F6F7F9] px-3 py-2 text-xs font-medium text-[#111318]"
             >
