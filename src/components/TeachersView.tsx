@@ -1,5 +1,13 @@
-import { useMemo, useState } from "react";
-import { CalendarCheck2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  CalendarCheck2,
+  Download,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   DAYS_OF_WEEK,
   DayOfWeek,
@@ -13,6 +21,7 @@ import {
   getClassBlocks,
   getTeacherAssignedBlocks,
 } from "../utils/schedulerRules";
+import { exportTeacherSchedulePDF } from "../utils/exporters";
 
 interface TeachersViewProps {
   data: SchoolData;
@@ -29,6 +38,7 @@ export function TeachersView({
   const [search, setSearch] = useState("");
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const classBlocks = useMemo(() => getClassBlocks(data.blocks), [data.blocks]);
 
@@ -161,7 +171,7 @@ export function TeachersView({
           onClick={() =>
             openNewTeacher(roleFilter === "diferencial" ? "diferencial" : "asignatura")
           }
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] transition-colors whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] transition-colors whitespace-nowrap"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Nuevo profesor</span>
@@ -291,6 +301,17 @@ export function TeachersView({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
+                            onClick={() =>
+                              exportTeacherSchedulePDF(data, teacher.id)
+                            }
+                            aria-label={`Descargar horario de ${teacher.name} en PDF`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>PDF</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               setIsCreating(false);
                               setEditingTeacher({
@@ -316,14 +337,36 @@ export function TeachersView({
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Editar</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteTeacher(teacher.id)}
-                            aria-label={`Eliminar a ${teacher.name}`}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {confirmDeleteId === teacher.id ? (
+                            <span className="inline-flex items-center gap-1.5 pl-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteTeacher(teacher.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B]"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-[11px] text-slate-500 hover:text-slate-900"
+                              >
+                                Cancelar
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(teacher.id)}
+                              aria-label={`Eliminar a ${teacher.name}`}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -373,6 +416,14 @@ function TeacherEditorModal({
 }: TeacherEditorModalProps) {
   const [form, setForm] = useState<Teacher>(teacher);
   const [error, setError] = useState<string>("");
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const classBlocks = useMemo(() => getClassBlocks(data.blocks), [data.blocks]);
   const morningIds = useMemo(
@@ -473,6 +524,9 @@ function TeacherEditorModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="teacher-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg bg-white border border-slate-200 shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
@@ -886,7 +940,7 @@ function TeacherEditorModal({
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D]"
+              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932]"
             >
               Guardar profesor
             </button>

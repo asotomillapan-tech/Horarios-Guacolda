@@ -22,6 +22,50 @@ export function getSortedBlocks(blocks: TimeBlock[]): TimeBlock[] {
   return [...blocks].sort((a, b) => a.order - b.order);
 }
 
+export function parseTimeToMinutes(hhmm: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+  return hours * 60 + minutes;
+}
+
+/**
+ * Returns the index in `sortedBlocks` right before which a live current-time line
+ * should be drawn (0..sortedBlocks.length), or `null` when `nowMinutes` is outside
+ * the school day window.
+ */
+export function getCurrentTimeInsertionIndex(
+  sortedBlocks: TimeBlock[],
+  nowMinutes: number
+): number | null {
+  if (sortedBlocks.length === 0) return null;
+  const firstStart = parseTimeToMinutes(sortedBlocks[0].startTime);
+  const lastEnd = parseTimeToMinutes(
+    sortedBlocks[sortedBlocks.length - 1].endTime
+  );
+  if (firstStart === null || lastEnd === null) return null;
+  if (nowMinutes < firstStart || nowMinutes > lastEnd) return null;
+
+  for (let i = 0; i < sortedBlocks.length; i++) {
+    const start = parseTimeToMinutes(sortedBlocks[i].startTime);
+    if (start !== null && nowMinutes < start) {
+      return i;
+    }
+  }
+  return sortedBlocks.length;
+}
+
 export function isTeacherAvailable(
   teacher: Teacher,
   day: DayOfWeek,

@@ -1,20 +1,24 @@
 import { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   CheckCircle2,
   ClipboardCheck,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   HardDrive,
   Loader2,
   RotateCcw,
   Save,
+  Search,
   Trash2,
   Upload,
 } from "lucide-react";
 import {
   DAYS_OF_WEEK,
+  RuleViolation,
   SPECIALTY_LABELS,
   ScheduleDecisionEvaluation,
   SchoolData,
@@ -23,19 +27,23 @@ import { LocalSnapshot } from "../utils/storage";
 import {
   getClassBlocks,
   getCourseCoverageStats,
+  getHomeroomTeacherForCourse,
   getTeacherAssignedBlocks,
   validateFullSchedule,
 } from "../utils/schedulerRules";
 import {
   exportAllCoursesPDF,
   exportAllTeachersPDF,
+  exportCourseScheduleExcel,
   exportCourseSchedulePDF,
   exportSchoolWorkbookExcel,
+  exportTeacherScheduleExcel,
   exportTeacherSchedulePDF,
 } from "../utils/exporters";
 
 interface AuditReportsViewProps {
   data: SchoolData;
+  violations?: RuleViolation[];
   lastSavedAt: string | null;
   snapshots: LocalSnapshot[];
   onCreateSnapshot: (name: string) => void | Promise<void>;
@@ -70,6 +78,7 @@ function formatLocalDateTime(iso: string | null): string {
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
+      hour12: false,
     });
   } catch {
     return "Guardado automático activo";
@@ -78,6 +87,7 @@ function formatLocalDateTime(iso: string | null): string {
 
 export function AuditReportsView({
   data,
+  violations: propViolations,
   lastSavedAt,
   snapshots,
   onCreateSnapshot,
@@ -86,13 +96,13 @@ export function AuditReportsView({
   onImportJson,
   onResetDemoData,
 }: AuditReportsViewProps) {
-  const [exportCourseId, setExportCourseId] = useState(
-    data.courses[0]?.id ?? ""
+  const navigate = useNavigate();
+  const [downloadTab, setDownloadTab] = useState<"courses" | "teachers">(
+    "courses"
   );
-  const [exportTeacherId, setExportTeacherId] = useState(
-    data.teachers[0]?.id ?? ""
-  );
+  const [teacherSearch, setTeacherSearch] = useState("");
   const [snapshotName, setSnapshotName] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Schedule Decision Evaluation state
@@ -114,14 +124,34 @@ export function AuditReportsView({
 
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const violations = useMemo(() => validateFullSchedule(data), [data]);
-  const hardErrors = violations.filter((v) => v.severity === "error");
+  const violations = useMemo(
+    () => propViolations ?? validateFullSchedule(data),
+    [propViolations, data]
+  );
+  const hardErrors = useMemo(
+    () => violations.filter((v) => v.severity === "error"),
+    [violations]
+  );
+
+  const filteredTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return data.teachers;
+    return data.teachers.filter((t) => {
+      const hr = t.homeroomCourseId
+        ? data.courses.find((c) => c.id === t.homeroomCourseId)?.name ?? ""
+        : "";
+      return (
+        t.name.toLowerCase().includes(q) ||
+        hr.toLowerCase().includes(q) ||
+        (t.role === "diferencial" &&
+          "educación educacion diferencial pie".includes(q))
+      );
+    });
+  }, [data.teachers, data.courses, teacherSearch]);
 
   const buildScheduleSummaryPayload = () => {
     const classBlocks = getClassBlocks(data.blocks);
-    const lateBlockIds = new Set(
-      classBlocks.slice(-2).map((b) => b.id)
-    );
+    const lateBlockIds = new Set(classBlocks.slice(-2).map((b) => b.id));
 
     const targetCourses =
       evalScope === "all"
@@ -130,7 +160,9 @@ export function AuditReportsView({
 
     const courseSummaries = targetCourses.map((course) => {
       const cov = getCourseCoverageStats(data, course.id);
-      const courseEntries = data.entries.filter((e) => e.courseId === course.id);
+      const courseEntries = data.entries.filter(
+        (e) => e.courseId === course.id
+      );
       const lateCoreCount = courseEntries.filter((e) => {
         const subj = data.subjects.find((s) => s.id === e.subjectId);
         return (
@@ -278,7 +310,7 @@ export function AuditReportsView({
     a.href = url;
     a.download = `Respaldo_Horarios_Guacolda_${data.academicYear}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleSaveSnapshotSubmit = async (e: React.FormEvent) => {
@@ -287,9 +319,19 @@ export function AuditReportsView({
     setSnapshotName("");
   };
 
+  const MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024;
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      setImportError(
+        "El archivo de respaldo supera el límite máximo permitido de 5 MB."
+      );
+      e.target.value = "";
+      return;
+    }
+    setImportError(null);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
@@ -301,20 +343,277 @@ export function AuditReportsView({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Local Device Storage & Snapshots */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+    <div className="space-y-7">
+      {/* 1. Primary Hub: Download Schedules per Course and per Teacher */}
+      <section className="rounded-[28px] bg-white border border-black/8 p-5 sm:p-7 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/6 pb-5">
+          <div className="space-y-1">
+            <h2 className="font-display text-lg font-bold text-[#111318]">
+              Descarga de Horarios por Curso y por Profesor
+            </h2>
+            <p className="text-xs sm:text-sm text-[#6B7280]">
+              Genera archivos PDF listos para imprimir o planillas Excel (.xlsx)
+              individuales por cada curso o docente, directamente desde tu
+              navegador.
+            </p>
+          </div>
+
+          {/* Batch Institutional Downloads */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => exportAllCoursesPDF(data)}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-black/10 text-xs font-semibold text-[#111318] hover:bg-[#F6F7F9] transition-colors whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Todos los cursos (PDF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportAllTeachersPDF(data)}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-black/10 text-xs font-semibold text-[#111318] hover:bg-[#F6F7F9] transition-colors whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Todos los profesores (PDF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportSchoolWorkbookExcel(data)}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[#111318] text-white text-xs font-semibold hover:bg-[#262932] transition-colors whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Libro Consolidado Excel</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Mode Switcher: Por Curso vs Por Profesor */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Tipo de horario a descargar"
+            className="inline-flex items-center p-1 rounded-2xl bg-[#F3F4F6]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={downloadTab === "courses"}
+              onClick={() => setDownloadTab("courses")}
+              className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                downloadTab === "courses"
+                  ? "bg-[#111318] text-white"
+                  : "text-[#4B5563] hover:text-[#111318]"
+              }`}
+            >
+              Por Curso ({data.courses.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={downloadTab === "teachers"}
+              onClick={() => setDownloadTab("teachers")}
+              className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                downloadTab === "teachers"
+                  ? "bg-[#111318] text-white"
+                  : "text-[#4B5563] hover:text-[#111318]"
+              }`}
+            >
+              Por Profesor ({data.teachers.length})
+            </button>
+          </div>
+
+          {downloadTab === "teachers" && (
+            <div className="relative w-full sm:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#9CA3AF]"
+                aria-hidden="true"
+              />
+              <label htmlFor="report-teacher-search" className="sr-only">
+                Buscar profesor para descargar horario
+              </label>
+              <input
+                id="report-teacher-search"
+                type="search"
+                value={teacherSearch}
+                onChange={(e) => setTeacherSearch(e.target.value)}
+                placeholder="Buscar profesor o jefatura..."
+                className="w-full min-h-[38px] rounded-xl bg-[#F6F7F9] border border-transparent focus:border-[#111318]/25 focus:bg-white pl-9 pr-3 py-1.5 text-xs text-[#111318] placeholder:text-[#9CA3AF] focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Courses Download Directory */}
+        {downloadTab === "courses" ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {data.courses.map((course) => {
+              const homeroom = getHomeroomTeacherForCourse(
+                data.teachers,
+                course.id
+              );
+              const cov = getCourseCoverageStats(data, course.id);
+              return (
+                <div
+                  key={course.id}
+                  className="rounded-2xl bg-[#F6F7F9] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="font-display text-sm font-bold text-[#111318] truncate">
+                        {course.name}
+                      </p>
+                      <span className="font-mono text-[11px] font-semibold text-[#6B7280] tabular-nums shrink-0">
+                        {cov.totalAssigned}/{cov.totalRequired}h
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6B7280] truncate mt-0.5">
+                      {SPECIALTY_LABELS[course.specialty]} · Jefe:{" "}
+                      {homeroom?.name ?? "Sin asignar"}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/horarios?course=${encodeURIComponent(course.id)}`
+                        )
+                      }
+                      aria-label={`Abrir horario de ${course.name}`}
+                      className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-white border border-black/8 text-[#6B7280] hover:text-[#111318] transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportCourseSchedulePDF(data, course.id)}
+                      aria-label={`Descargar horario de ${course.name} en PDF`}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#111318] text-white text-xs font-semibold hover:bg-[#262932] transition-colors whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportCourseScheduleExcel(data, course.id)}
+                      aria-label={`Descargar horario de ${course.name} en Excel`}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-black/8 text-xs font-semibold text-[#111318] hover:bg-black/5 transition-colors whitespace-nowrap"
+                    >
+                      <FileSpreadsheet
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      <span>Excel</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          /* Teachers Download Directory */
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {filteredTeachers.length === 0 ? (
+              <p className="md:col-span-2 text-xs text-[#6B7280] text-center py-6 bg-[#F6F7F9] rounded-2xl">
+                No se encontraron docentes que coincidan con &ldquo;
+                {teacherSearch}&rdquo;.
+              </p>
+            ) : (
+              filteredTeachers.map((teacher) => {
+                const assigned = getTeacherAssignedBlocks(
+                  data.entries,
+                  teacher.id
+                );
+                const homeroom = teacher.homeroomCourseId
+                  ? data.courses.find((c) => c.id === teacher.homeroomCourseId)
+                  : undefined;
+                return (
+                  <div
+                    key={teacher.id}
+                    className="rounded-2xl bg-[#F6F7F9] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="font-display text-sm font-bold text-[#111318] truncate">
+                          {teacher.name}
+                        </p>
+                        <span className="font-mono text-[11px] font-semibold text-[#6B7280] tabular-nums shrink-0">
+                          {assigned.length}/{teacher.maxWeeklyBlocks} blq.
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6B7280] truncate mt-0.5">
+                        {teacher.role === "diferencial"
+                          ? "Educación Diferencial (PIE)"
+                          : "Profesor de Asignatura"}
+                        {homeroom ? ` · Jefatura ${homeroom.name}` : ""}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/horarios?teacher=${encodeURIComponent(teacher.id)}`
+                          )
+                        }
+                        aria-label={`Abrir horario de ${teacher.name}`}
+                        className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-white border border-black/8 text-[#6B7280] hover:text-[#111318] transition-colors"
+                      >
+                        <ExternalLink
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportTeacherSchedulePDF(data, teacher.id)
+                        }
+                        aria-label={`Descargar horario de ${teacher.name} en PDF`}
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#111318] text-white text-xs font-semibold hover:bg-[#262932] transition-colors whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportTeacherScheduleExcel(data, teacher.id)
+                        }
+                        aria-label={`Descargar horario de ${teacher.name} en Excel`}
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-black/8 text-xs font-semibold text-[#111318] hover:bg-black/5 transition-colors whitespace-nowrap"
+                      >
+                        <FileSpreadsheet
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        <span>Excel</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Local Cache Storage & Named Snapshots */}
+      <section className="rounded-[28px] bg-white border border-black/8 p-5 sm:p-7 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-black/6 pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-[#0E4D64]" aria-hidden="true" />
-              <h2 className="text-base font-bold text-slate-900">
-                Guardado Local y Copias en el Dispositivo
+              <HardDrive className="h-4 w-4 text-[#111318]" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold text-[#111318]">
+                Caché Local y Copias de Respaldo en este Dispositivo
               </h2>
             </div>
-            <p className="text-xs text-slate-500">
-              Todos los cambios se guardan automáticamente en la memoria local de esta tablet (sin necesidad de internet). Último guardado:{" "}
-              <strong className="font-mono font-semibold text-slate-700 tabular-nums">
+            <p className="text-xs text-[#6B7280]">
+              Todos los cambios se guardan automáticamente en la memoria local
+              del navegador (sin cuentas ni conexión externa). Último guardado:{" "}
+              <strong className="font-mono font-semibold text-[#111318] tabular-nums">
                 {formatLocalDateTime(lastSavedAt)}
               </strong>
               .
@@ -333,7 +632,7 @@ export function AuditReportsView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#111318] bg-white border border-black/10 rounded-xl hover:bg-[#F6F7F9] whitespace-nowrap"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Importar JSON</span>
@@ -341,13 +640,58 @@ export function AuditReportsView({
             <button
               type="button"
               onClick={handleDownloadJsonBackup}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#111318] bg-white border border-black/10 rounded-xl hover:bg-[#F6F7F9] whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Exportar JSON</span>
             </button>
+
+            {confirmReset ? (
+              <span className="inline-flex items-center gap-2 text-xs pl-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetDemoData();
+                    setConfirmReset(false);
+                  }}
+                  className="font-semibold text-[#B91C1C] hover:underline"
+                >
+                  Confirmar reinicio
+                </button>
+                <span className="text-black/20">/</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="text-[#6B7280] hover:text-[#111318]"
+                >
+                  Cancelar
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#6B7280] border border-black/8 rounded-xl hover:bg-[#F6F7F9] hover:text-[#111318] whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Restaurar datos base</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {importError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-2xl border border-[#FECACA] bg-[#FDF2F2] px-4 py-3 text-xs text-[#991B1B]"
+          >
+            <AlertCircle
+              className="h-4 w-4 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <span>{importError}</span>
+          </div>
+        )}
 
         <form
           onSubmit={handleSaveSnapshotSubmit}
@@ -362,11 +706,11 @@ export function AuditReportsView({
             value={snapshotName}
             onChange={(e) => setSnapshotName(e.target.value)}
             placeholder="Ej. Horario Definitivo Marzo 2026 (opcional)"
-            className="flex-1 min-h-[44px] rounded-md border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0E4D64] focus:outline-none focus:ring-2 focus:ring-[#0E4D64]/20"
+            className="flex-1 min-h-[42px] rounded-xl border border-black/10 bg-[#F6F7F9] focus:bg-white px-3.5 py-2 text-sm text-[#111318] placeholder:text-[#9CA3AF] focus:border-[#111318] focus:outline-none"
           />
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] transition-colors whitespace-nowrap"
           >
             <Save className="h-4 w-4" aria-hidden="true" />
             <span>Guardar copia local</span>
@@ -374,26 +718,26 @@ export function AuditReportsView({
         </form>
 
         {snapshots.length > 0 ? (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-md overflow-hidden">
+          <div className="divide-y divide-black/6 border border-black/8 rounded-2xl overflow-hidden">
             {snapshots.map((snap) => (
               <div
                 key={snap.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-slate-50/70"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-[#FAFAFB]"
               >
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
+                  <p className="text-sm font-semibold text-[#111318] truncate">
                     {snap.name}
                   </p>
-                  <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                    {formatLocalDateTime(snap.savedAt)} · {snap.courseCount} cursos ·{" "}
-                    {snap.entryCount} bloques
+                  <p className="text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
+                    {formatLocalDateTime(snap.savedAt)} · {snap.courseCount}{" "}
+                    cursos · {snap.entryCount} bloques
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => onRestoreSnapshot(snap.id)}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-semibold text-[#0E4D64] bg-[#EDF5F7] border border-[#0E4D64]/20 rounded-md hover:bg-[#DFEEF2] whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#111318] bg-[#F3F4F6] rounded-xl hover:bg-[#E5E7EB] whitespace-nowrap"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Restaurar</span>
@@ -402,7 +746,7 @@ export function AuditReportsView({
                     type="button"
                     onClick={() => onDeleteSnapshot(snap.id)}
                     aria-label={`Eliminar copia local ${snap.name}`}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                    className="min-h-[38px] min-w-[38px] flex items-center justify-center text-[#9CA3AF] hover:text-[#B91C1C] hover:bg-[#FDF2F2] rounded-xl transition-colors"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -411,208 +755,23 @@ export function AuditReportsView({
             ))}
           </div>
         ) : (
-          <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-md px-4 py-3">
-            Aún no hay copias locales con nombre. Guarda una versión antes de hacer cambios importantes para poder volver atrás en un toque.
+          <p className="text-xs text-[#6B7280] bg-[#F6F7F9] rounded-2xl px-4 py-3">
+            Aún no hay copias locales con nombre. Guarda una versión antes de
+            realizar cambios importantes para volver atrás en un clic.
           </p>
         )}
       </section>
 
-      {/* Export Center */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+      {/* 3. Optional Calibrated Schedule Quality Audit */}
+      <section className="rounded-[28px] bg-white border border-black/8 p-5 sm:p-7 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/6 pb-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Exportación de Reportes Oficiales (PDF y Excel)
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Genera documentos listos para imprimir o distribuir por curso, docente o consolidado del Liceo TP Guacolda.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleDownloadJsonBackup}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Respaldo JSON</span>
-            </button>
-            {confirmReset ? (
-              <span className="inline-flex items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetDemoData();
-                    setConfirmReset(false);
-                  }}
-                  className="font-semibold text-red-700 hover:underline"
-                >
-                  Confirmar reinicio
-                </button>
-                <span className="text-slate-300">/</span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="text-slate-500 hover:text-slate-800"
-                >
-                  Cancelar
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Restaurar datos base</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Course Export */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Horario por Curso
-            </h3>
-            <p className="text-xs text-slate-500">
-              Incluye jornada completa, asignaturas, docente titular, acompañante PIE y sala.
-            </p>
-            <label htmlFor="export-course-select" className="sr-only">
-              Curso a exportar
-            </label>
-            <select
-              id="export-course-select"
-              value={exportCourseId}
-              onChange={(e) => setExportCourseId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-            >
-              {data.courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} — {SPECIALTY_LABELS[c.specialty]}
-                </option>
-              ))}
-            </select>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportCourseSchedulePDF(data, exportCourseId)}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-md hover:border-[#0E4D64] hover:text-[#0E4D64] transition-colors whitespace-nowrap"
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>PDF Curso</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportSchoolWorkbookExcel(data, { courseId: exportCourseId })
-                }
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Excel (.xlsx)</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Teacher Export */}
-          <div className="space-y-3 lg:border-l lg:border-slate-200 lg:pl-6">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Horario por Profesor
-            </h3>
-            <p className="text-xs text-slate-500">
-              Distingue docencia titular, acompañamiento PIE y bloques sin asistencia.
-            </p>
-            <label htmlFor="export-teacher-select" className="sr-only">
-              Profesor a exportar
-            </label>
-            <select
-              id="export-teacher-select"
-              value={exportTeacherId}
-              onChange={(e) => setExportTeacherId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-            >
-              {data.teachers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.role === "diferencial" ? "PIE" : "Asignatura"})
-                </option>
-              ))}
-            </select>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => exportTeacherSchedulePDF(data, exportTeacherId)}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-md hover:border-[#0E4D64] hover:text-[#0E4D64] transition-colors whitespace-nowrap"
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>PDF Docente</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportSchoolWorkbookExcel(data, {
-                    teacherId: exportTeacherId,
-                  })
-                }
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Excel (.xlsx)</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Consolidated Institutional Reports */}
-          <div className="space-y-3 lg:border-l lg:border-slate-200 lg:pl-6">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Consolidado Institucional
-            </h3>
-            <p className="text-xs text-slate-500">
-              Exporta todos los cursos, todos los profesores o el libro maestro multi-hoja.
-            </p>
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => exportSchoolWorkbookExcel(data)}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Libro Consolidado Excel (Multi-hoja)</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportAllCoursesPDF(data)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-                >
-                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>PDF Cursos</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => exportAllTeachersPDF(data)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
-                >
-                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>PDF Docentes</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Calibrated Schedule Quality Audit (Gemini Decision 1) */}
-      <section className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="font-display text-base font-bold text-[#111318]">
               Evaluación Pedagógica Calibrada del Horario
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Evalúa equilibrio cognitivo, cobertura de Educación Diferencial, prioridad de ajuste y rúbricas de calidad docente.
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Evalúa equilibrio cognitivo, cobertura de Educación Diferencial y
+              sostenibilidad de la carga docente.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -623,7 +782,7 @@ export function AuditReportsView({
               id="eval-scope"
               value={evalScope}
               onChange={(e) => setEvalScope(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+              className="min-h-[38px] rounded-xl border border-black/10 bg-[#F6F7F9] px-3 py-2 text-xs font-medium text-[#111318]"
             >
               <option value="all">
                 Establecimiento completo ({data.courses.length} cursos)
@@ -638,10 +797,13 @@ export function AuditReportsView({
               type="button"
               disabled={evalLoading}
               onClick={handleEvaluateSchedule}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] disabled:opacity-55 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] disabled:opacity-55 whitespace-nowrap"
             >
               {evalLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
               ) : (
                 <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
               )}
@@ -655,18 +817,20 @@ export function AuditReportsView({
         {evalError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+            className="flex items-start gap-2 rounded-2xl border border-[#FECACA] bg-[#FDF2F2] px-4 py-3 text-xs text-[#991B1B]"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle
+              className="h-4 w-4 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
             <span>{evalError}</span>
           </div>
         )}
 
         {evalResult ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Yes/No Calibrated Checks */}
             <div className="lg:col-span-5 space-y-3">
-              <h3 className="text-xs font-bold text-slate-700">
+              <h3 className="text-xs font-bold text-[#4B5563]">
                 Verificaciones Sí / No Calibradas
               </h3>
               {[
@@ -691,43 +855,42 @@ export function AuditReportsView({
                 return (
                   <div
                     key={item.key}
-                    className="border border-slate-200 rounded-md p-3 space-y-2"
+                    className="border border-black/8 rounded-2xl p-3.5 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-slate-800">
+                      <span className="font-medium text-[#111318]">
                         {item.label}
                       </span>
                       <span
                         className={`font-mono font-semibold tabular-nums ${
-                          passed ? "text-emerald-700" : "text-amber-700"
+                          passed ? "text-[#14532D]" : "text-[#92400E]"
                         }`}
                       >
                         {passed ? "Sí" : "No"} · {pct}%
                       </span>
                     </div>
-                    <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-1.5 w-full bg-[#F3F4F6] rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
-                          passed ? "bg-emerald-600" : "bg-amber-600"
+                          passed ? "bg-[#16A34A]" : "bg-[#D97706]"
                         }`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
                       Confianza calibrada: {conf}%
                     </p>
                   </div>
                 );
               })}
 
-              {/* Choice Routing */}
               {evalResult.answers.prioridad_ajuste?.type === "choice" && (
-                <div className="border border-slate-200 rounded-md p-3 space-y-2">
+                <div className="border border-black/8 rounded-2xl p-3.5 space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">
+                    <span className="font-semibold text-[#4B5563]">
                       Prioridad de gestión sugerida
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] text-[#6B7280] tabular-nums">
                       Confianza{" "}
                       {Math.round(
                         evalResult.answers.prioridad_ajuste.confidence * 100
@@ -735,7 +898,7 @@ export function AuditReportsView({
                       %
                     </span>
                   </div>
-                  <p className="text-xs font-bold text-[#0E4D64]">
+                  <p className="text-xs font-bold text-[#111318]">
                     {PRIORITY_LABELS[
                       evalResult.answers.prioridad_ajuste.choice
                     ] ?? evalResult.answers.prioridad_ajuste.choice}
@@ -749,7 +912,7 @@ export function AuditReportsView({
                       .map(([k, prob]) => (
                         <div
                           key={k}
-                          className="flex items-center justify-between text-[11px] text-slate-600"
+                          className="flex items-center justify-between text-[11px] text-[#6B7280]"
                         >
                           <span className="truncate">
                             {PRIORITY_LABELS[k] ?? k}
@@ -764,9 +927,8 @@ export function AuditReportsView({
               )}
             </div>
 
-            {/* Right: Rubric Scores */}
             <div className="lg:col-span-7 space-y-4">
-              <h3 className="text-xs font-bold text-slate-700">
+              <h3 className="text-xs font-bold text-[#4B5563]">
                 Rúbricas Calibradas de Calidad (escala 0 a 4)
               </h3>
               {[
@@ -790,14 +952,15 @@ export function AuditReportsView({
                 return (
                   <div
                     key={rubricItem.key}
-                    className="border border-slate-200 rounded-md p-4 space-y-3"
+                    className="border border-black/8 rounded-2xl p-4 space-y-3"
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900">
+                      <span className="text-sm font-semibold text-[#111318]">
                         {rubricItem.title}
                       </span>
-                      <span className="font-mono text-sm font-bold text-[#0E4D64] tabular-nums">
-                        {ans.score.toFixed(2)} / {Math.max(1, levels.length - 1)}
+                      <span className="font-mono text-sm font-bold text-[#111318] tabular-nums">
+                        {ans.score.toFixed(2)} /{" "}
+                        {Math.max(1, levels.length - 1)}
                       </span>
                     </div>
                     <ol className="space-y-1.5">
@@ -807,10 +970,10 @@ export function AuditReportsView({
                         return (
                           <li
                             key={idx}
-                            className={`flex items-start justify-between gap-3 text-xs px-2.5 py-1.5 rounded ${
+                            className={`flex items-start justify-between gap-3 text-xs px-2.5 py-1.5 rounded-xl ${
                               isTop
-                                ? "bg-[#EDF5F7] text-[#0E4D64] font-medium"
-                                : "text-slate-600"
+                                ? "bg-[#F3F4F6] text-[#111318] font-medium"
+                                : "text-[#6B7280]"
                             }`}
                           >
                             <span>
@@ -830,24 +993,26 @@ export function AuditReportsView({
             </div>
           </div>
         ) : (
-          <div className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-md">
+          <div className="text-xs text-[#6B7280] py-4 text-center bg-[#F6F7F9] rounded-2xl">
             Selecciona el alcance y presiona{" "}
-            <strong className="font-semibold text-slate-700">
+            <strong className="font-semibold text-[#111318]">
               Evaluar calidad del horario
             </strong>{" "}
-            para obtener puntuaciones calibradas de equilibrio cognitivo, cobertura PIE y bienestar docente.
+            para obtener puntuaciones calibradas de equilibrio cognitivo,
+            cobertura PIE y bienestar docente.
           </div>
         )}
       </section>
 
-      {/* Calibrated Teacher Request Triage */}
-      <section className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+      {/* 4. Optional Teacher Request Triage */}
+      <section className="rounded-[28px] bg-white border border-black/8 p-5 sm:p-7 space-y-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="font-display text-base font-bold text-[#111318]">
             Clasificador de Solicitudes y Restricciones Docentes
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Clasifica rápidamente una solicitud de cambio horario, detecta si afecta disponibilidad o jefatura y estima su impacto operativo.
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Clasifica rápidamente una solicitud de cambio horario, detecta si
+            afecta disponibilidad o jefatura y estima su impacto operativo.
           </p>
         </div>
 
@@ -856,7 +1021,7 @@ export function AuditReportsView({
             <div className="md:col-span-4">
               <label
                 htmlFor="req-teacher-select"
-                className="block text-xs font-semibold text-slate-700 mb-1"
+                className="block text-xs font-semibold text-[#4B5563] mb-1"
               >
                 Docente solicitante
               </label>
@@ -864,12 +1029,12 @@ export function AuditReportsView({
                 id="req-teacher-select"
                 value={reqTeacherId}
                 onChange={(e) => setReqTeacherId(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                className="w-full min-h-[40px] rounded-xl border border-black/10 bg-[#F6F7F9] px-3 py-2 text-xs text-[#111318]"
               >
                 {data.teachers.map((t) => {
                   const hrName = t.homeroomCourseId
-                    ? data.courses.find((c) => c.id === t.homeroomCourseId)?.name ??
-                      t.homeroomCourseId
+                    ? data.courses.find((c) => c.id === t.homeroomCourseId)
+                        ?.name ?? t.homeroomCourseId
                     : null;
                   return (
                     <option key={t.id} value={t.id}>
@@ -883,7 +1048,7 @@ export function AuditReportsView({
             <div className="md:col-span-8">
               <label
                 htmlFor="req-text-input"
-                className="block text-xs font-semibold text-slate-700 mb-1"
+                className="block text-xs font-semibold text-[#4B5563] mb-1"
               >
                 Detalle de la solicitud o restricción
               </label>
@@ -894,15 +1059,18 @@ export function AuditReportsView({
                   value={reqText}
                   onChange={(e) => setReqText(e.target.value)}
                   placeholder="Ej. Necesito liberar el bloque 5 del miércoles para taller de especialidad..."
-                  className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  className="flex-1 min-h-[40px] rounded-xl border border-black/10 bg-[#F6F7F9] focus:bg-white px-3 py-2 text-xs text-[#111318] focus:border-[#111318] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={reqLoading || !reqText.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] disabled:opacity-55 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] disabled:opacity-55 whitespace-nowrap"
                 >
                   {reqLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
@@ -916,24 +1084,27 @@ export function AuditReportsView({
         {reqError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+            className="flex items-start gap-2 rounded-2xl border border-[#FECACA] bg-[#FDF2F2] px-4 py-3 text-xs text-[#991B1B]"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle
+              className="h-4 w-4 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
             <span>{reqError}</span>
           </div>
         )}
 
         {reqResult && (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-black/6">
             {reqResult.answers.categoria_solicitud?.type === "choice" && (
-              <div className="border border-slate-200 rounded-md p-3">
-                <p className="text-[11px] text-slate-500">Categoría asignada</p>
-                <p className="text-xs font-bold text-[#0E4D64] mt-1">
+              <div className="border border-black/8 rounded-2xl p-3">
+                <p className="text-[11px] text-[#6B7280]">Categoría asignada</p>
+                <p className="text-xs font-bold text-[#111318] mt-1">
                   {REQUEST_CATEGORY_LABELS[
                     reqResult.answers.categoria_solicitud.choice
                   ] ?? reqResult.answers.categoria_solicitud.choice}
                 </p>
-                <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-1">
+                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums mt-1">
                   Confianza{" "}
                   {Math.round(
                     reqResult.answers.categoria_solicitud.confidence * 100
@@ -945,16 +1116,16 @@ export function AuditReportsView({
 
             {reqResult.answers.requiere_cambio_disponibilidad?.type ===
               "noul" && (
-              <div className="border border-slate-200 rounded-md p-3">
-                <p className="text-[11px] text-slate-500">
-                  ¿Modifica matriz de disponibilidad?
+              <div className="border border-black/8 rounded-2xl p-3">
+                <p className="text-[11px] text-[#6B7280]">
+                  ¿Modifica disponibilidad?
                 </p>
-                <p className="text-xs font-bold text-slate-900 mt-1">
+                <p className="text-xs font-bold text-[#111318] mt-1">
                   {reqResult.answers.requiere_cambio_disponibilidad.noul >= 0.5
                     ? "Sí requiere ajuste"
                     : "No requiere cambio"}
                 </p>
-                <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-1">
+                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums mt-1">
                   P(sí) ={" "}
                   {Math.round(
                     reqResult.answers.requiere_cambio_disponibilidad.noul * 100
@@ -965,16 +1136,16 @@ export function AuditReportsView({
             )}
 
             {reqResult.answers.afecta_regla_jefatura?.type === "noul" && (
-              <div className="border border-slate-200 rounded-md p-3">
-                <p className="text-[11px] text-slate-500">
+              <div className="border border-black/8 rounded-2xl p-3">
+                <p className="text-[11px] text-[#6B7280]">
                   ¿Involucra regla de jefatura?
                 </p>
-                <p className="text-xs font-bold text-slate-900 mt-1">
+                <p className="text-xs font-bold text-[#111318] mt-1">
                   {reqResult.answers.afecta_regla_jefatura.noul >= 0.5
-                    ? "Sí — verificar Consejo de Curso"
+                    ? "Sí — verificar Consejo"
                     : "No afecta jefatura"}
                 </p>
-                <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-1">
+                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums mt-1">
                   P(sí) ={" "}
                   {Math.round(
                     reqResult.answers.afecta_regla_jefatura.noul * 100
@@ -985,14 +1156,14 @@ export function AuditReportsView({
             )}
 
             {reqResult.answers.impacto_operativo?.type === "score" && (
-              <div className="border border-slate-200 rounded-md p-3">
-                <p className="text-[11px] text-slate-500">
+              <div className="border border-black/8 rounded-2xl p-3">
+                <p className="text-[11px] text-[#6B7280]">
                   Impacto operativo (0 a 4)
                 </p>
-                <p className="font-mono text-sm font-bold text-[#0E4D64] tabular-nums mt-1">
+                <p className="font-mono text-sm font-bold text-[#111318] tabular-nums mt-1">
                   {reqResult.answers.impacto_operativo.score.toFixed(2)} / 4
                 </p>
-                <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">
+                <p className="text-[11px] text-[#6B7280] mt-1 line-clamp-2">
                   {
                     reqResult.rubrics.impacto_operativo?.[
                       Math.round(reqResult.answers.impacto_operativo.score)

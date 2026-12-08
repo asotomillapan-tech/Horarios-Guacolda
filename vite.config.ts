@@ -26,8 +26,8 @@ export default defineConfig(() => {
           description:
             'Organización de horarios escolares (42 hrs) para el Liceo Intercultural Técnico Profesional Guacolda de Chol-Chol, con guardado local y uso offline en tablets Android.',
           lang: 'es-CL',
-          theme_color: '#0E4D64',
-          background_color: '#F8FAFC',
+          theme_color: '#A5000E',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',

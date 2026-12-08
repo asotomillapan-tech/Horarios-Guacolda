@@ -50,27 +50,124 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
     return null;
   }
 
-  const normalizedSubjects: Subject[] = parsed.subjects.map((s) => {
-    const legacy = s as unknown as { planType?: SubjectPlanType };
-    const planTypes: SubjectPlanType[] =
-      Array.isArray(s.planTypes) && s.planTypes.length > 0
-        ? s.planTypes
-        : legacy.planType
-          ? [legacy.planType]
-          : ["plan_general"];
-    return {
-      ...s,
-      planTypes,
-    };
-  });
+  const validBlocks = parsed.blocks.filter(
+    (b): b is SchoolData["blocks"][number] =>
+      Boolean(
+        b &&
+          typeof b === "object" &&
+          typeof b.id === "string" &&
+          b.id.trim() &&
+          typeof b.startTime === "string" &&
+          typeof b.endTime === "string"
+      )
+  );
+  const validCourses = parsed.courses.filter(
+    (c): c is SchoolData["courses"][number] =>
+      Boolean(
+        c &&
+          typeof c === "object" &&
+          typeof c.id === "string" &&
+          c.id.trim() &&
+          typeof c.name === "string"
+      )
+  );
+  if (validBlocks.length === 0 || validCourses.length === 0) {
+    return null;
+  }
 
-  const normalizedTeachers = parsed.teachers.map((t) => ({
-    ...t,
-    courseIds: Array.isArray(t.courseIds) ? t.courseIds : [],
-  }));
+  const defaultClassBlockIds = validBlocks
+    .filter((b) => b.kind === "class")
+    .map((b) => b.id);
 
-  const normalizedRequirements: CourseSubjectRequirement[] =
-    parsed.requirements.map((r) => {
+  const normalizedSubjects: Subject[] = parsed.subjects
+    .filter(
+      (s): s is Subject =>
+        Boolean(
+          s &&
+            typeof s === "object" &&
+            typeof s.id === "string" &&
+            s.id.trim() &&
+            typeof s.name === "string"
+        )
+    )
+    .map((s) => {
+      const legacy = s as unknown as { planType?: SubjectPlanType };
+      const planTypes: SubjectPlanType[] =
+        Array.isArray(s.planTypes) && s.planTypes.length > 0
+          ? s.planTypes
+          : legacy.planType
+            ? [legacy.planType]
+            : ["plan_general"];
+      return {
+        ...s,
+        code: typeof s.code === "string" ? s.code : s.name.slice(0, 4).toUpperCase(),
+        accentColor: typeof s.accentColor === "string" ? s.accentColor : "#111318",
+        planTypes,
+      };
+    });
+
+  const normalizedTeachers = parsed.teachers
+    .filter(
+      (t): t is SchoolData["teachers"][number] =>
+        Boolean(
+          t &&
+            typeof t === "object" &&
+            typeof t.id === "string" &&
+            t.id.trim() &&
+            typeof t.name === "string"
+        )
+    )
+    .map((t) => {
+      const rawAvail =
+        t.availability && typeof t.availability === "object"
+          ? t.availability
+          : ({} as Partial<Record<string, unknown>>);
+      const safeDay = (dayKey: keyof SchoolData["teachers"][number]["availability"]) => {
+        const list = (rawAvail as Record<string, unknown>)[dayKey];
+        if (!Array.isArray(list)) return [...defaultClassBlockIds];
+        return list.filter((id): id is string => typeof id === "string");
+      };
+      return {
+        ...t,
+        email: typeof t.email === "string" ? t.email : "",
+        role: t.role === "diferencial" ? ("diferencial" as const) : ("asignatura" as const),
+        subjectIds: Array.isArray(t.subjectIds)
+          ? t.subjectIds.filter((id): id is string => typeof id === "string")
+          : [],
+        courseIds: Array.isArray(t.courseIds)
+          ? t.courseIds.filter((id): id is string => typeof id === "string")
+          : [],
+        homeroomCourseId:
+          t.role === "diferencial"
+            ? null
+            : typeof t.homeroomCourseId === "string" && t.homeroomCourseId.trim()
+              ? t.homeroomCourseId
+              : null,
+        maxWeeklyBlocks:
+          typeof t.maxWeeklyBlocks === "number" && t.maxWeeklyBlocks > 0
+            ? Math.min(40, Math.round(t.maxWeeklyBlocks))
+            : 16,
+        availability: {
+          lunes: safeDay("lunes"),
+          martes: safeDay("martes"),
+          miercoles: safeDay("miercoles"),
+          jueves: safeDay("jueves"),
+          viernes: safeDay("viernes"),
+        },
+      };
+    });
+
+  const normalizedRequirements: CourseSubjectRequirement[] = parsed.requirements
+    .filter(
+      (r): r is CourseSubjectRequirement =>
+        Boolean(
+          r &&
+            typeof r === "object" &&
+            typeof r.courseId === "string" &&
+            typeof r.subjectId === "string"
+        )
+    )
+    .map((r) => {
       const legacy = r as unknown as { weeklyBlocks?: number };
       const weeklyHours =
         typeof r.weeklyHours === "number" && r.weeklyHours > 0
@@ -87,6 +184,20 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
       };
     });
 
+  const normalizedEntries = parsed.entries.filter(
+    (e): e is SchoolData["entries"][number] =>
+      Boolean(
+        e &&
+          typeof e === "object" &&
+          typeof e.id === "string" &&
+          typeof e.courseId === "string" &&
+          typeof e.day === "string" &&
+          typeof e.blockId === "string" &&
+          typeof e.subjectId === "string" &&
+          typeof e.teacherId === "string"
+      )
+  );
+
   return {
     institutionName:
       typeof parsed.institutionName === "string" && parsed.institutionName.trim()
@@ -100,12 +211,12 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
       typeof parsed.academicYear === "number" && parsed.academicYear >= 2020
         ? parsed.academicYear
         : 2026,
-    blocks: parsed.blocks,
-    courses: parsed.courses,
+    blocks: validBlocks,
+    courses: validCourses,
     subjects: normalizedSubjects,
     teachers: normalizedTeachers,
     requirements: normalizedRequirements,
-    entries: parsed.entries,
+    entries: normalizedEntries,
   };
 }
 

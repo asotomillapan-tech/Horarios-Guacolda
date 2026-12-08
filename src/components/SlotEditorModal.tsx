@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Trash2, X } from "lucide-react";
 import {
   Course,
@@ -40,6 +40,14 @@ export function SlotEditorModal({
   onDelete,
   onClose,
 }: SlotEditorModalProps) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   const courseSubjects = useMemo(() => {
     const reqSubjectIds = new Set(
       data.requirements
@@ -169,6 +177,9 @@ export function SlotEditorModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="slot-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="w-full max-w-lg max-h-[92vh] flex flex-col rounded-lg bg-white border border-slate-200 shadow-xl overflow-hidden">
         <div className="flex items-start justify-between px-6 py-4 border-b border-slate-200 shrink-0">
@@ -354,7 +365,7 @@ export function SlotEditorModal({
               <button
                 type="submit"
                 disabled={hardErrors.length > 0 || !subjectId || !teacherId}
-                className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >
                 Guardar bloque
               </button>

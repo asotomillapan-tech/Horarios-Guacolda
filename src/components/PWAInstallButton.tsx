@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Smartphone, WifiOff, X } from "lucide-react";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
@@ -10,6 +10,15 @@ interface PWAInstallButtonProps {
 export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showGuide) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowGuide(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showGuide]);
 
   if (isInstalled) {
     return null;
@@ -48,6 +57,9 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="pwa-guide-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowGuide(false);
+          }}
         >
           <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
@@ -102,7 +114,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="min-h-[44px] px-5 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D]"
+                className="min-h-[44px] px-5 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932]"
               >
                 Entendido
               </button>

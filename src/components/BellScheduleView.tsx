@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { BlockKind, SchoolData, TimeBlock } from "../types/schedule";
-import { getSortedBlocks } from "../utils/schedulerRules";
+import { getSortedBlocks, parseTimeToMinutes } from "../utils/schedulerRules";
 
 interface BellScheduleViewProps {
   data: SchoolData;
@@ -25,6 +25,7 @@ export function BellScheduleView({
   const [newEnd, setNewEnd] = useState("18:15");
   const [newKind, setNewKind] = useState<BlockKind>("class");
   const [newPedHours, setNewPedHours] = useState(1);
+  const [blockError, setBlockError] = useState<string | null>(null);
 
   const classBlocks = sorted.filter((b) => b.kind === "class");
   const totalDailyHours = classBlocks.reduce(
@@ -47,6 +48,10 @@ export function BellScheduleView({
   };
 
   const removeBlock = (id: string) => {
+    const target = sorted.find((b) => b.id === id);
+    if (target?.kind === "class" && classBlocks.length <= 1) {
+      return;
+    }
     const filtered = sorted
       .filter((b) => b.id !== id)
       .map((b, i) => ({ ...b, order: i + 1 }));
@@ -55,7 +60,19 @@ export function BellScheduleView({
 
   const handleAddBlock = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLabel.trim() || !newStart || !newEnd) return;
+    if (!newLabel.trim() || !newStart || !newEnd) {
+      setBlockError("Completa el nombre, hora de inicio y hora de término.");
+      return;
+    }
+    const startMin = parseTimeToMinutes(newStart);
+    const endMin = parseTimeToMinutes(newEnd);
+    if (startMin === null || endMin === null || startMin >= endMin) {
+      setBlockError(
+        "La hora de término debe ser posterior a la hora de inicio."
+      );
+      return;
+    }
+    setBlockError(null);
     const block: TimeBlock = {
       id: `blk-${Date.now()}`,
       label: newLabel.trim(),
@@ -220,9 +237,21 @@ export function BellScheduleView({
                   <td className="px-4 py-2.5 text-right">
                     <button
                       type="button"
+                      disabled={
+                        block.kind === "class" && classBlocks.length <= 1
+                      }
                       onClick={() => removeBlock(block.id)}
-                      aria-label={`Eliminar ${block.label}`}
-                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md"
+                      aria-label={
+                        block.kind === "class" && classBlocks.length <= 1
+                          ? "Debe mantenerse al menos un bloque de clase"
+                          : `Eliminar ${block.label}`
+                      }
+                      title={
+                        block.kind === "class" && classBlocks.length <= 1
+                          ? "Debe mantenerse al menos un bloque de clase"
+                          : undefined
+                      }
+                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md disabled:opacity-30 disabled:pointer-events-none"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -242,6 +271,14 @@ export function BellScheduleView({
         <h3 className="text-sm font-bold text-slate-900">
           Agregar bloque horario o pausa
         </h3>
+        {blockError && (
+          <p
+            role="alert"
+            className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
+          >
+            {blockError}
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
           <div>
             <label
@@ -329,7 +366,7 @@ export function BellScheduleView({
           <div>
             <button
               type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D]"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932]"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Agregar</span>

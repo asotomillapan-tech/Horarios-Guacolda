@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Course,
@@ -13,18 +21,6 @@ import {
   getAllowedSpecialtiesForGrade,
   getSubjectPlans,
 } from "./types/schedule";
-import {
-  AttendanceRecord,
-  AttendanceStatus,
-  AuthConfigStatus,
-  GradeRecord,
-  SemesterNumber,
-  Student,
-  StudentStatus,
-  TursoDatabaseStatus,
-  UserProfile,
-  UserRole,
-} from "./types/academic";
 import {
   LocalSnapshot,
   createLocalSnapshot,
@@ -44,52 +40,54 @@ import {
   getClassBlocks,
   validateFullSchedule,
 } from "./utils/schedulerRules";
-import {
-  canAccessRoute,
-  isDirectiveRole,
-  resolveLinkedTeacher,
-} from "./utils/rbac";
-import {
-  activateLocalInstitutionalProfile,
-  createStudentApi,
-  createUserAdminApi,
-  deleteGradeApi,
-  deleteStudentApi,
-  deleteUserAdminApi,
-  fetchAttendance,
-  fetchAuthMe,
-  fetchDatabaseStatus,
-  fetchGoogleAuthUrl,
-  fetchGrades,
-  fetchPreviewAccounts,
-  fetchSchoolStateRemote,
-  fetchStudents,
-  fetchUsersApi,
-  logoutSession,
-  saveAttendanceBatchApi,
-  setInMemoryAuthToken,
-  switchPreviewAccountApi,
-  syncSchoolStateRemote,
-  updateMyProfile,
-  updateStudentApi,
-  updateUserAdminApi,
-  upsertGradeApi,
-} from "./services/api";
 import { AppShell } from "./components/AppShell";
 import { OverviewView } from "./components/OverviewView";
-import { TimetableView } from "./components/TimetableView";
-import { GradebookView } from "./components/GradebookView";
-import { ProfileView } from "./components/ProfileView";
-import { TeachersView } from "./components/TeachersView";
-import { SubjectsView } from "./components/SubjectsView";
-import { BellScheduleView } from "./components/BellScheduleView";
-import { AuditReportsView } from "./components/AuditReportsView";
-import { UsersRolesView } from "./components/UsersRolesView";
-import { WelcomeView } from "./components/WelcomeView";
+
+const TimetableView = lazy(() =>
+  import("./components/TimetableView").then((m) => ({
+    default: m.TimetableView,
+  }))
+);
+const TeachersView = lazy(() =>
+  import("./components/TeachersView").then((m) => ({
+    default: m.TeachersView,
+  }))
+);
+const SubjectsView = lazy(() =>
+  import("./components/SubjectsView").then((m) => ({
+    default: m.SubjectsView,
+  }))
+);
+const BellScheduleView = lazy(() =>
+  import("./components/BellScheduleView").then((m) => ({
+    default: m.BellScheduleView,
+  }))
+);
+const AuditReportsView = lazy(() =>
+  import("./components/AuditReportsView").then((m) => ({
+    default: m.AuditReportsView,
+  }))
+);
+const PrivacyPolicyView = lazy(() =>
+  import("./components/PrivacyPolicyView").then((m) => ({
+    default: m.PrivacyPolicyView,
+  }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-3xl bg-[#F6F7F9] px-6 py-12 text-center text-xs font-medium text-[#6B7280]"
+    >
+      Cargando vista...
+    </div>
+  );
+}
 
 export default function App() {
   const location = useLocation();
-  const navigate = useNavigate();
 
   const [data, setData] = useState<SchoolData>(() => loadSchoolData());
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(() =>
@@ -98,102 +96,31 @@ export default function App() {
   const [snapshots, setSnapshots] = useState<LocalSnapshot[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Turso + Google Auth + Academic State
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [authConfig, setAuthConfig] = useState<AuthConfigStatus | null>(null);
-  const [dbStatus, setDbStatus] = useState<TursoDatabaseStatus | null>(null);
-  const [students, setStudents] = useState<Student[]>([]);
-  const [grades, setGrades] = useState<GradeRecord[]>([]);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [previewAccounts, setPreviewAccounts] = useState<UserProfile[]>([]);
-  const [rolePreview, setRolePreview] = useState<{
-    role: UserRole;
-    teacherId: string | null;
-  } | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [academicLoading, setAcademicLoading] = useState(false);
-
-  const canUseRolePreview = Boolean(user && isDirectiveRole(user.role));
-  const activeRolePreview = canUseRolePreview ? rolePreview : null;
-
-  const effectiveRole: UserRole = activeRolePreview
-    ? activeRolePreview.role
-    : user?.role ?? "docente";
-  const isDirective = isDirectiveRole(effectiveRole);
-  const linkedTeacher = useMemo(() => {
-    if (activeRolePreview) {
-      return activeRolePreview.teacherId
-        ? data.teachers.find((t) => t.id === activeRolePreview.teacherId) ??
-            null
-        : null;
-    }
-    return resolveLinkedTeacher(user, data.teachers);
-  }, [activeRolePreview, user, data.teachers]);
-
   const isFirstMountRef = useRef(true);
+  const noticeTimerRef = useRef<number | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => {
-      setNotice((prev) => (prev === msg ? null : prev));
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
     }, 4500);
   }, []);
 
-  const refreshTursoData = useCallback(async () => {
-    try {
-      const meRes = await fetchAuthMe();
-      setUser(meRes.user);
-      setAuthConfig(meRes.authConfig);
-
-      if (!meRes.user) {
-        setDbStatus(null);
-        setStudents([]);
-        setGrades([]);
-        setAttendance([]);
-        setUsers([]);
-        setPreviewAccounts([]);
-        setRolePreview(null);
-        return;
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
       }
-
-      setAcademicLoading(true);
-      const [
-        statusRes,
-        studentList,
-        gradeList,
-        attendanceList,
-        previewRes,
-      ] = await Promise.all([
-        fetchDatabaseStatus(),
-        fetchStudents(),
-        fetchGrades(),
-        fetchAttendance(),
-        fetchPreviewAccounts().catch(() => ({ enabled: false, accounts: [] })),
-      ]);
-      setDbStatus(statusRes);
-      setStudents(studentList);
-      setGrades(gradeList);
-      setAttendance(attendanceList);
-      setPreviewAccounts(previewRes.enabled ? previewRes.accounts : []);
-
-      if (isDirectiveRole(meRes.user.role)) {
-        const userList = await fetchUsersApi().catch(() => []);
-        setUsers(userList);
-      } else {
-        setUsers([]);
-      }
-    } catch {
-      // Offline or unreachable backend: remain on login gate safely
-    } finally {
-      setAuthLoading(false);
-      setAcademicLoading(false);
-    }
+    };
   }, []);
 
-// Hydrate local IndexedDB + Turso academic records on mount
+  // Hydrate local IndexedDB + localStorage snapshots on mount
   useEffect(() => {
     requestPersistentStorage();
     void loadLocalSnapshots().then(setSnapshots);
@@ -212,66 +139,9 @@ export default function App() {
         setLastSavedAt(saved);
       }
     });
+  }, []);
 
-    // 1. Primero revisa si el login volvió con ?oauth_token=... o si ya había sesión guardada
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get("oauth_token");
-    if (urlToken) {
-      try {
-        window.localStorage.setItem("guacolda_session_token", urlToken);
-      } catch {
-        // Ignorar si el navegador bloquea localStorage
-      }
-      setInMemoryAuthToken(urlToken);
-      window.history.replaceState({}, "", window.location.pathname);
-      showNotice("Sesión iniciada correctamente con Google.");
-    } else {
-      try {
-        const savedToken = window.localStorage.getItem("guacolda_session_token");
-        if (savedToken) {
-          setInMemoryAuthToken(savedToken);
-        }
-      } catch {
-        // Ignorar
-      }
-    }
-
-    // 2. Recién ahora consulta al servidor con el token ya cargado
-    void refreshTursoData();
-  }, [refreshTursoData, showNotice]);
-
-  // Google OAuth popup postMessage listener
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      const origin = event.origin || "";
-      const allowedOrigin =
-        origin === window.location.origin ||
-        origin.endsWith(".run.app") ||
-        origin.endsWith(".workers.dev") ||
-        origin.endsWith(".pages.dev") ||
-        origin.includes("localhost");
-      if (!allowedOrigin) return;
-
-      if (event.data?.type === "OAUTH_AUTH_SUCCESS" && event.data?.token) {
-        try {
-          window.localStorage.setItem("guacolda_session_token", String(event.data.token));
-        } catch {
-          // Ignorar
-        }
-        setInMemoryAuthToken(String(event.data.token));
-        if (event.data.user) {
-          setUser(event.data.user as UserProfile);
-        }
-        void refreshTursoData();
-        showNotice("Sesión iniciada correctamente con Google.");
-      }
-    };
-
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, [refreshTursoData, showNotice]);
-
-  // Persist schedule changes locally
+  // Persist every schedule/school change automatically in local browser cache
   useEffect(() => {
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
@@ -281,302 +151,13 @@ export default function App() {
     setLastSavedAt(saved);
   }, [data]);
 
+  const allViolations = useMemo(() => validateFullSchedule(data), [data]);
   const hardViolations = useMemo(
-    () => validateFullSchedule(data).filter((v) => v.severity === "error"),
-    [data]
+    () => allViolations.filter((v) => v.severity === "error"),
+    [allViolations]
   );
 
-  // Google OAuth Popup Handler
-  const handleGoogleLogin = async () => {
-    try {
-      const res = await fetchGoogleAuthUrl();
-      if (!res.configured || !res.url) {
-        showNotice(
-          "El acceso con Google aún no está activado en este servidor. Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET."
-        );
-        return;
-      }
-window.location.href = res.url;
-    } catch (err) {
-      showNotice(
-        err instanceof Error
-          ? err.message
-          : "No se pudo iniciar la autenticación con Google."
-      );
-    }
-  };
-
-  const handleActivateLocalProfile = async (input: {
-    name: string;
-    email: string;
-    department: string;
-  }) => {
-    const res = await activateLocalInstitutionalProfile(input);
-    setInMemoryAuthToken(res.token);
-    setUser(res.user);
-    await refreshTursoData();
-    showNotice(`Perfil de ${res.user.name} activado y guardado en Turso.`);
-  };
-
-  const handleSetRolePreview = (
-    next: { role: UserRole; teacherId: string | null } | null
-  ) => {
-    if (!canUseRolePreview) return;
-    setRolePreview(next);
-    const nextRole = next ? next.role : user?.role ?? "admin";
-    if (!canAccessRoute(nextRole, location.pathname)) {
-      navigate("/", { replace: true });
-    }
-    if (next) {
-      const t = next.teacherId
-        ? data.teachers.find((item) => item.id === next.teacherId)
-        : null;
-      showNotice(
-        t
-          ? `Vista previa activa como ${t.name}.`
-          : "Vista previa de rol docente activada."
-      );
-    } else {
-      showNotice("Regresaste a la vista de Gestión Directiva.");
-    }
-  };
-
-  const handleSwitchPreviewAccount = async (userId: string) => {
-    const res = await switchPreviewAccountApi(userId);
-    setInMemoryAuthToken(res.token);
-    setUser(res.user);
-    setRolePreview(null);
-    if (!canAccessRoute(res.user.role, location.pathname)) {
-      navigate("/", { replace: true });
-    }
-    await refreshTursoData();
-    showNotice(`Vista cambiada a ${res.user.name}.`);
-  };
-
-  const handleUpdateProfile = async (patch: {
-    name?: string;
-    department?: string;
-    phone?: string;
-    role?: UserRole;
-  }) => {
-    const res = await updateMyProfile(patch);
-    setUser(res.user);
-    await refreshTursoData();
-    showNotice("Perfil actualizado correctamente en Turso.");
-  };
-
-  const handleLogout = async () => {
-    try {
-      await logoutSession();
-    } catch {
-      setInMemoryAuthToken(null);
-    }
-    setUser(null);
-    setRolePreview(null);
-    setDbStatus(null);
-    setStudents([]);
-    setGrades([]);
-    setAttendance([]);
-    setUsers([]);
-    navigate("/", { replace: true });
-    await refreshTursoData();
-    showNotice("Sesión cerrada.");
-  };
-
-  const handleSyncTimetableToTurso = async () => {
-    await syncSchoolStateRemote(data);
-    const status = await fetchDatabaseStatus();
-    setDbStatus(status);
-    showNotice("Horarios y plan oficial respaldados en Turso.");
-  };
-
-  const handleReloadFromTurso = async () => {
-    const remote = await fetchSchoolStateRemote();
-    if (remote.data) {
-      const normalized = normalizeSchoolData(remote.data);
-      if (normalized) {
-        setData(normalized);
-      }
-    }
-    await refreshTursoData();
-    showNotice("Datos actualizados desde la base de datos Turso.");
-  };
-
-  // Directive-only User & Role Management handlers
-  const handleCreateUser = async (input: {
-    name: string;
-    email: string;
-    role: UserRole;
-    department?: string;
-    linkedTeacherId?: string | null;
-  }) => {
-    const created = await createUserAdminApi(input);
-    setUsers((prev) => [...prev, created]);
-    const [status, previewRes] = await Promise.all([
-      fetchDatabaseStatus().catch(() => null),
-      fetchPreviewAccounts().catch(() => null),
-    ]);
-    if (status) setDbStatus(status);
-    if (previewRes?.enabled) setPreviewAccounts(previewRes.accounts);
-    showNotice(`Usuario ${created.name} registrado en Turso.`);
-  };
-
-  const handleUpdateUser = async (
-    userId: string,
-    patch: {
-      role?: UserRole;
-      department?: string;
-      linkedTeacherId?: string | null;
-    }
-  ) => {
-    const updated = await updateUserAdminApi(userId, patch);
-    setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
-    if (user?.id === userId) {
-      setUser(updated);
-    }
-    const previewRes = await fetchPreviewAccounts().catch(() => null);
-    if (previewRes?.enabled) setPreviewAccounts(previewRes.accounts);
-    showNotice(`Permisos de ${updated.name} actualizados.`);
-  };
-
-  const handleDeleteUser = async (userId: string) => {
-    await deleteUserAdminApi(userId);
-    setUsers((prev) => prev.filter((u) => u.id !== userId));
-    const [status, previewRes] = await Promise.all([
-      fetchDatabaseStatus().catch(() => null),
-      fetchPreviewAccounts().catch(() => null),
-    ]);
-    if (status) setDbStatus(status);
-    if (previewRes?.enabled) setPreviewAccounts(previewRes.accounts);
-    showNotice("Usuario eliminado del directorio.");
-  };
-
-  // Academic CRUD (Students & Grades backed by Turso)
-  const handleUpsertGrade = async (input: {
-    studentId: string;
-    courseId: string;
-    subjectId: string;
-    semester: SemesterNumber;
-    slotIndex: number;
-    evaluationTitle: string;
-    score: number;
-    isExam: boolean;
-  }) => {
-    const saved = await upsertGradeApi(input);
-    setGrades((prev) => {
-      const filtered = prev.filter(
-        (g) =>
-          !(
-            g.studentId === saved.studentId &&
-            g.subjectId === saved.subjectId &&
-            g.semester === saved.semester &&
-            g.slotIndex === saved.slotIndex
-          )
-      );
-      return [...filtered, saved];
-    });
-    const status = await fetchDatabaseStatus().catch(() => null);
-    if (status) setDbStatus(status);
-    showNotice("Calificación guardada en la base de datos.");
-  };
-
-  const handleDeleteGrade = async (input: {
-    studentId: string;
-    courseId: string;
-    subjectId: string;
-    semester: SemesterNumber;
-    slotIndex: number;
-  }) => {
-    await deleteGradeApi(input);
-    setGrades((prev) =>
-      prev.filter(
-        (g) =>
-          !(
-            g.studentId === input.studentId &&
-            g.subjectId === input.subjectId &&
-            g.semester === input.semester &&
-            g.slotIndex === input.slotIndex
-          )
-      )
-    );
-    const status = await fetchDatabaseStatus().catch(() => null);
-    if (status) setDbStatus(status);
-    showNotice("Calificación eliminada.");
-  };
-
-  const handleSaveAttendanceBatch = async (
-    records: Array<{
-      studentId: string;
-      courseId: string;
-      subjectId: string;
-      date: string;
-      status: AttendanceStatus;
-      note?: string;
-    }>
-  ) => {
-    const saved = await saveAttendanceBatchApi(records);
-    setAttendance((prev) => {
-      const keySet = new Set(
-        saved.map((r) => `${r.studentId}::${r.subjectId}::${r.date}`)
-      );
-      const retained = prev.filter(
-        (r) => !keySet.has(`${r.studentId}::${r.subjectId}::${r.date}`)
-      );
-      return [...retained, ...saved];
-    });
-    const status = await fetchDatabaseStatus().catch(() => null);
-    if (status) setDbStatus(status);
-    showNotice(`Asistencia guardada (${saved.length} registros en Turso).`);
-  };
-
-  const handleCreateStudent = async (input: {
-    rut: string;
-    firstName: string;
-    lastName: string;
-    courseId: string;
-    email?: string;
-    guardianName?: string;
-    guardianPhone?: string;
-    pieSupport?: boolean;
-  }) => {
-    const created = await createStudentApi(input);
-    setStudents((prev) => [...prev, created]);
-    const status = await fetchDatabaseStatus().catch(() => null);
-    if (status) setDbStatus(status);
-    showNotice(
-      `Estudiante ${created.firstName} ${created.lastName} registrado en Turso.`
-    );
-  };
-
-  const handleUpdateStudent = async (
-    id: string,
-    patch: Partial<{
-      rut: string;
-      firstName: string;
-      lastName: string;
-      courseId: string;
-      email: string;
-      guardianName: string;
-      guardianPhone: string;
-      pieSupport: boolean;
-      status: StudentStatus;
-    }>
-  ) => {
-    const updated = await updateStudentApi(id, patch);
-    setStudents((prev) => prev.map((s) => (s.id === id ? updated : s)));
-    showNotice(`Ficha de ${updated.firstName} ${updated.lastName} actualizada.`);
-  };
-
-  const handleDeleteStudent = async (id: string) => {
-    await deleteStudentApi(id);
-    setStudents((prev) => prev.filter((s) => s.id !== id));
-    setGrades((prev) => prev.filter((g) => g.studentId !== id));
-    const status = await fetchDatabaseStatus().catch(() => null);
-    if (status) setDbStatus(status);
-    showNotice("Estudiante eliminado del registro.");
-  };
-
-  // Timetable & School Management Handlers (preserved verbatim)
+  // Timetable & School Management Handlers
   const handleSaveEntry = (entry: ScheduleEntry) => {
     setData((prev) => {
       const filtered = prev.entries.filter(
@@ -590,7 +171,7 @@ window.location.href = res.url;
       );
       return { ...prev, entries: [...filtered, entry] };
     });
-    showNotice("Bloque horario actualizado correctamente.");
+    showNotice("Bloque horario actualizado en el caché local.");
   };
 
   const handleDeleteEntry = (entryId: string) => {
@@ -663,7 +244,7 @@ window.location.href = res.url;
       return { ...prev, teachers: nextTeachers };
     });
     showNotice(
-      `Perfil, cursos y disponibilidad de ${finalTeacher.name} guardados.`
+      `Perfil, cursos y disponibilidad de ${finalTeacher.name} guardados localmente.`
     );
   };
 
@@ -773,7 +354,11 @@ window.location.href = res.url;
     }));
   };
 
-  const handleAddCourse = (course: Course) => {
+  const handleAddCourse = (course: Course): boolean => {
+    if (dataRef.current.courses.some((c) => c.id === course.id)) {
+      showNotice(`El curso ${course.name} ya existe en el establecimiento.`);
+      return false;
+    }
     setData((prev) => {
       if (prev.courses.some((c) => c.id === course.id)) return prev;
       const baseReqs: CourseSubjectRequirement[] =
@@ -813,6 +398,7 @@ window.location.href = res.url;
       };
     });
     showNotice(`Curso ${course.name} creado con plan base oficial.`);
+    return true;
   };
 
   const handleUpdateCourse = (updated: Course) => {
@@ -961,28 +547,11 @@ window.location.href = res.url;
     return true;
   };
 
-  if (!user) {
-    return (
-      <WelcomeView
-        authLoading={authLoading}
-        authConfig={authConfig}
-        notice={notice}
-        onGoogleLogin={handleGoogleLogin}
-      />
-    );
-  }
-
   return (
     <AppShell
-      user={user}
-      effectiveRole={effectiveRole}
-      isDirective={isDirective}
-      isRolePreviewActive={Boolean(activeRolePreview)}
-      onExitRolePreview={() => handleSetRolePreview(null)}
       violationCount={hardViolations.length}
+      lastSavedAt={lastSavedAt}
       notice={notice}
-      onGoogleLogin={handleGoogleLogin}
-      onLogout={handleLogout}
     >
       <AnimatePresence mode="wait">
         <motion.div
@@ -992,73 +561,38 @@ window.location.href = res.url;
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
         >
-          <Routes location={location}>
-            <Route
-              path="/"
-              element={
-                <OverviewView
-                  data={data}
-                  isDirective={isDirective}
-                  linkedTeacher={linkedTeacher}
-                  students={students}
-                  grades={grades}
-                  attendance={attendance}
-                  dbStatus={dbStatus}
-                />
-              }
-            />
-            <Route
-              path="/horarios"
-              element={
-                <TimetableView
-                  data={data}
-                  isDirective={isDirective}
-                  linkedTeacher={linkedTeacher}
-                  onSaveEntry={handleSaveEntry}
-                  onDeleteEntry={handleDeleteEntry}
-                  onAutoGenerate={handleAutoGenerate}
-                  onClearCourse={handleClearCourse}
-                />
-              }
-            />
-            <Route
-              path="/notas"
-              element={
-                <GradebookView
-                  data={data}
-                  isDirective={isDirective}
-                  linkedTeacher={linkedTeacher}
-                  students={students}
-                  grades={grades}
-                  attendance={attendance}
-                  loading={academicLoading}
-                  onUpsertGrade={handleUpsertGrade}
-                  onDeleteGrade={handleDeleteGrade}
-                  onSaveAttendanceBatch={handleSaveAttendanceBatch}
-                  onCreateStudent={handleCreateStudent}
-                  onUpdateStudent={handleUpdateStudent}
-                  onDeleteStudent={handleDeleteStudent}
-                />
-              }
-            />
-            <Route
-              path="/profesores"
-              element={
-                isDirective ? (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes location={location}>
+              <Route
+                path="/"
+                element={<OverviewView data={data} lastSavedAt={lastSavedAt} />}
+              />
+              <Route
+                path="/horarios"
+                element={
+                  <TimetableView
+                    data={data}
+                    violations={allViolations}
+                    onSaveEntry={handleSaveEntry}
+                    onDeleteEntry={handleDeleteEntry}
+                    onAutoGenerate={handleAutoGenerate}
+                    onClearCourse={handleClearCourse}
+                  />
+                }
+              />
+              <Route
+                path="/profesores"
+                element={
                   <TeachersView
                     data={data}
                     onSaveTeacher={handleSaveTeacher}
                     onDeleteTeacher={handleDeleteTeacher}
                   />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
-            />
-            <Route
-              path="/asignaturas"
-              element={
-                isDirective ? (
+                }
+              />
+              <Route
+                path="/asignaturas"
+                element={
                   <SubjectsView
                     data={data}
                     onAddSubject={handleAddSubject}
@@ -1069,49 +603,23 @@ window.location.href = res.url;
                     onAddCourse={handleAddCourse}
                     onUpdateCourse={handleUpdateCourse}
                   />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
-            />
-            <Route
-              path="/jornada"
-              element={
-                isDirective ? (
+                }
+              />
+              <Route
+                path="/jornada"
+                element={
                   <BellScheduleView
                     data={data}
                     onUpdateBlocks={handleUpdateBlocks}
                   />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
-            />
-            <Route
-              path="/usuarios"
-              element={
-                isDirective ? (
-                  <UsersRolesView
-                    currentUser={user}
-                    users={users}
-                    teachers={data.teachers}
-                    courses={data.courses}
-                    onGoogleLogin={handleGoogleLogin}
-                    onCreateUser={handleCreateUser}
-                    onUpdateUser={handleUpdateUser}
-                    onDeleteUser={handleDeleteUser}
-                  />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
-            />
-            <Route
-              path="/reportes"
-              element={
-                isDirective ? (
+                }
+              />
+              <Route
+                path="/reportes"
+                element={
                   <AuditReportsView
                     data={data}
+                    violations={allViolations}
                     lastSavedAt={lastSavedAt}
                     snapshots={snapshots}
                     onCreateSnapshot={handleCreateLocalSnapshot}
@@ -1120,39 +628,12 @@ window.location.href = res.url;
                     onImportJson={handleImportJsonBackup}
                     onResetDemoData={handleResetDemoData}
                   />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
-            />
-            <Route
-              path="/perfil"
-              element={
-                <ProfileView
-                  user={user}
-                  effectiveRole={effectiveRole}
-                  isDirective={isDirective}
-                  linkedTeacher={linkedTeacher}
-                  courses={data.courses}
-                  teachers={data.teachers}
-                  authConfig={authConfig}
-                  dbStatus={dbStatus}
-                  previewAccounts={previewAccounts}
-                  canUseRolePreview={canUseRolePreview}
-                  rolePreview={activeRolePreview}
-                  onSetRolePreview={handleSetRolePreview}
-                  onSwitchPreviewAccount={handleSwitchPreviewAccount}
-                  onGoogleLogin={handleGoogleLogin}
-                  onActivateLocalProfile={handleActivateLocalProfile}
-                  onUpdateProfile={handleUpdateProfile}
-                  onLogout={handleLogout}
-                  onSyncTimetableToTurso={handleSyncTimetableToTurso}
-                  onReloadFromTurso={handleReloadFromTurso}
-                />
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+                }
+              />
+              <Route path="/privacidad" element={<PrivacyPolicyView />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     </AppShell>

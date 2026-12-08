@@ -1,75 +1,43 @@
 # Despliegue en Cloudflare Workers (Liceo TP Guacolda)
 
-Esta aplicación está configurada para desplegarse como una aplicación **full-stack en Cloudflare Workers con Static Assets**:
-- El frontend compilado (`dist/`) se sirve directamente desde el Edge de Cloudflare con enrutamiento SPA.
-- Todas las rutas de API (`/api/*`) y el callback de Google OAuth (`/auth/google/callback`) se ejecutan en `worker.ts`, conectándose a **Turso Cloud** mediante `@libsql/client/web`.
+Esta aplicación funciona en **modo abierto con guardado automático en caché local** (`localStorage` + `IndexedDB`), sin necesidad de inicio de sesión con Google ni base de datos externa:
+
+- El frontend compilado (`dist/`) se sirve directamente desde el Edge de Cloudflare con enrutamiento SPA (incluyendo `/privacidad`, `/horarios`, `/profesores`, `/asignaturas`, `/jornada`, `/reportes`).
+- Los usuarios pueden descargar horarios individuales por **curso** y por **profesor** en PDF y Excel directamente desde su navegador, además de respaldar o restaurar copias locales en JSON.
+- Opcionalmente, `worker.ts` expone `/api/health` y los endpoints de evaluación pedagógica si configuras `GEMINI_API_KEY`.
 
 ---
 
-## 1. Secretos obligatorios en Cloudflare
+## 1. Variables opcionales en Cloudflare
 
-Configura las siguientes variables como **Secrets** (nunca en texto plano en el repositorio):
+No se requiere ningún secreto obligatorio para publicar y usar la aplicación completa.
 
 | Variable | Descripción | Obligatoria |
 | --- | --- | --- |
-| `TURSO_DATABASE_URL` | URL de tu base de datos Turso (`libsql://...turso.io`) | Sí |
-| `TURSO_AUTH_TOKEN` | Token de autenticación de Turso | Sí |
-| `GOOGLE_CLIENT_ID` | ID de cliente OAuth 2.0 de Google Cloud | Sí (para login Google) |
-| `GOOGLE_CLIENT_SECRET` | Secreto de cliente OAuth 2.0 de Google Cloud | Sí (para login Google) |
-| `GEMINI_API_KEY` | Clave de API para la evaluación calibrada de horarios | Opcional |
-| `SESSION_SECRET` | Clave aleatoria para firmar el parámetro `state` de OAuth | Recomendada |
-| `APP_URL` | Dominio público final (ej. `https://horarios.liceoguacolda.cl`). Si se omite, el Worker detecta automáticamente el dominio actual. | Opcional |
+| `GEMINI_API_KEY` | Clave de API para la evaluación pedagógica calibrada en Reportes | Opcional |
 
 ---
 
-## 2. Opción A: Despliegue automático desde GitHub (Recomendado)
+## 2. Despliegue automático desde GitHub (Recomendado)
 
-1. Sube este proyecto a un repositorio de GitHub.
-2. En el panel de **Cloudflare Dashboard**, ve a **Workers & Pages → Create → Workers → Import a repository**.
-3. Selecciona tu repositorio y configura:
+1. Sube este proyecto a tu repositorio de GitHub.
+2. En **Cloudflare Dashboard**, ve a **Workers & Pages → Create → Workers → Import a repository**.
+3. Configura:
    - **Build command:** `npm run build`
    - **Deploy command:** `npx wrangler deploy`
-4. En **Settings → Variables and Secrets**, agrega los secretos de la tabla anterior.
-5. Guarda y lanza el despliegue. Cloudflare publicará la app en `https://horarios-liceo-guacolda.<tu-subdominio>.workers.dev` (o en el dominio propio que conectes).
+4. Lanza el despliegue y verifica `https://<tu-dominio>/api/health` y `https://<tu-dominio>/privacidad`.
 
 ---
 
-## 3. Opción B: Despliegue directo desde la terminal (Wrangler CLI)
+## 3. Despliegue directo desde terminal (Wrangler CLI)
 
 ```bash
-# 1. Inicia sesión en tu cuenta de Cloudflare
 npx wrangler login
-
-# 2. Carga los secretos en Cloudflare
-npx wrangler secret put TURSO_DATABASE_URL
-npx wrangler secret put TURSO_AUTH_TOKEN
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
-npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put SESSION_SECRET
-
-# 3. Compila y despliega a producción
 npm run cf:deploy
 ```
 
 Para probar en tu equipo con el emulador local de Cloudflare Workers:
-1. Copia `.dev.vars.example` a `.dev.vars` y completa tus credenciales.
-2. Ejecuta `npm run cf:dev`.
 
----
-
-## 4. Autorizar el callback en Google Cloud Console
-
-Para que el inicio de sesión con Google funcione en tu dominio de Cloudflare, entra a **Google Cloud Console → APIs & Services → Credentials → tu cliente OAuth 2.0** y agrega en **Authorized redirect URIs**:
-
-```text
-https://horarios-liceo-guacolda.<tu-subdominio>.workers.dev/auth/google/callback
+```bash
+npm run cf:dev
 ```
-
-Si luego agregas un dominio personalizado (por ejemplo `https://horarios.liceoguacolda.cl`), agrega también:
-
-```text
-https://horarios.liceoguacolda.cl/auth/google/callback
-```
-
-Y verifica que el endpoint de salud responda correctamente en `https://<tu-dominio>/api/health`.

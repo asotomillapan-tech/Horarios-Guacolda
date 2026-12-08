@@ -1,21 +1,5 @@
 # Copia este archivo a .dev.vars para probar localmente con `npm run cf:dev`
-# En producción en Cloudflare, configura estas variables como Secrets con:
-# npx wrangler secret put <NOMBRE>
+# La aplicación funciona de forma abierta con caché local sin requerir secretos obligatorios.
 
-# Base de datos Turso Cloud (obligatoria en Cloudflare Workers)
-TURSO_DATABASE_URL=
-TURSO_AUTH_TOKEN=
-
-# Google OAuth 2.0 (inicio de sesión institucional)
-GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-
-# Gemini API (evaluación calibrada de horarios y solicitudes)
+# Opcional: Gemini API para la evaluación calibrada de horarios en Reportes
 GEMINI_API_KEY=
-
-# Opcional: fuerza el dominio público para los callbacks de Google OAuth
-# Si se omite, el Worker detecta automáticamente el dominio actual (ej. *.workers.dev o dominio propio)
-APP_URL=
-
-# Opcional: clave dedicada para firmar el parámetro state de OAuth
-SESSION_SECRET=

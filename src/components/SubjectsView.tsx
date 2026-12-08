@@ -26,7 +26,7 @@ interface SubjectsViewProps {
   onDeleteSubject: (subjectId: string) => void;
   onUpdateRequirement: (req: CourseSubjectRequirement) => void;
   onRemoveRequirement: (courseId: string, subjectId: string) => void;
-  onAddCourse: (course: Course) => void;
+  onAddCourse: (course: Course) => boolean | void;
   onUpdateCourse: (course: Course) => void;
 }
 
@@ -104,6 +104,9 @@ export function SubjectsView({
 
   // Edit existing course state
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [confirmDeleteSubjectId, setConfirmDeleteSubjectId] = useState<
+    string | null
+  >(null);
 
   const selectedCourse =
     data.courses.find((c) => c.id === selectedCourseId) ?? data.courses[0];
@@ -235,7 +238,7 @@ export function SubjectsView({
     const specialty: SpecialtyType = allowed.includes(newCourseSpecialty)
       ? newCourseSpecialty
       : allowed[0];
-    onAddCourse({
+    const created = onAddCourse({
       id,
       name: `${newCourseGrade}º Medio ${sec}`,
       grade: newCourseGrade,
@@ -243,6 +246,7 @@ export function SubjectsView({
       specialty,
       room: newCourseRoom.trim() || `Sala ${newCourseGrade}07`,
     });
+    if (created === false) return;
     setSelectedCourseId(id);
     setShowAddCourse(false);
   };
@@ -427,7 +431,7 @@ export function SubjectsView({
           <div className="flex gap-2">
             <button
               type="submit"
-              className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D]"
+              className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932]"
             >
               Crear
             </button>
@@ -458,9 +462,9 @@ export function SubjectsView({
                         setSelectedCourseId(course.id);
                         setEditingCourse(null);
                       }}
-                      className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
                         active
-                          ? "bg-[#0E4D64] text-white border-[#0E4D64]"
+                          ? "bg-[#111318] text-white border-[#111318]"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                       }`}
                     >
@@ -609,7 +613,7 @@ export function SubjectsView({
                 <div className="flex gap-2">
                   <button
                     type="submit"
-                    className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] whitespace-nowrap"
+                    className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] whitespace-nowrap"
                   >
                     Guardar cambios
                   </button>
@@ -800,7 +804,7 @@ export function SubjectsView({
                 <button
                   type="submit"
                   disabled={!addReqSubjectId}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] disabled:opacity-45"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] disabled:opacity-45"
                 >
                   Añadir asignatura
                 </button>
@@ -981,7 +985,7 @@ export function SubjectsView({
 
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0E4D64] rounded-md hover:bg-[#0A3B4D] whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#111318] rounded-xl hover:bg-[#262932] whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -1070,17 +1074,43 @@ export function SubjectsView({
                                   aria-hidden="true"
                                 />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteSubject(s.id)}
-                                aria-label={`Eliminar asignatura ${s.name}`}
-                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md"
-                              >
-                                <Trash2
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                              </button>
+                              {confirmDeleteSubjectId === s.id ? (
+                                <span className="inline-flex items-center gap-1.5 pl-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDeleteSubject(s.id);
+                                      setConfirmDeleteSubjectId(null);
+                                    }}
+                                    className="px-2 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B]"
+                                  >
+                                    Confirmar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setConfirmDeleteSubjectId(null)
+                                    }
+                                    className="text-[11px] text-slate-500 hover:text-slate-900"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteSubjectId(s.id)
+                                  }
+                                  aria-label={`Eliminar asignatura ${s.name}`}
+                                  className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md"
+                                >
+                                  <Trash2
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              )}
                             </div>
                           ) : (
                             <span className="text-[11px] text-slate-400">

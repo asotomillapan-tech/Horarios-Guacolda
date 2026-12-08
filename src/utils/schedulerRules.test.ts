@@ -4,6 +4,8 @@ import { createInitialGuacoldaData } from "../data/seedGuacolda";
 import {
   autoGenerateSchedule,
   getCourseCoverageStats,
+  getCurrentTimeInsertionIndex,
+  parseTimeToMinutes,
   validateAssignment,
   validateFullSchedule,
 } from "./schedulerRules";
@@ -409,4 +411,75 @@ test("parseSchoolDataBackupJson validates valid backups, migrates legacy fields,
 
   assert.equal(parseSchoolDataBackupJson("{not valid json"), null);
   assert.equal(normalizeSchoolData({ courses: [] }), null);
+});
+
+test("parseTimeToMinutes and getCurrentTimeInsertionIndex accurately position the live timeline clock", () => {
+  assert.equal(parseTimeToMinutes("08:30"), 510);
+  assert.equal(parseTimeToMinutes("23:59"), 1439);
+  assert.equal(parseTimeToMinutes("25:00"), null);
+  assert.equal(parseTimeToMinutes("invalid"), null);
+
+  const seed = createInitialGuacoldaData();
+  const blocks = [...seed.blocks].sort((a, b) => a.order - b.order);
+
+  // Outside school day window -> null (no spurious line before 08:30 or after last block)
+  assert.equal(getCurrentTimeInsertionIndex(blocks, 7 * 60 + 30), null);
+  assert.equal(getCurrentTimeInsertionIndex(blocks, 20 * 60), null);
+
+  // During first block (09:00 = 540) -> right before index 1 (first recess at 10:00)
+  assert.equal(getCurrentTimeInsertionIndex(blocks, 9 * 60), 1);
+
+  // Mid-day at 10:15 (start of b2) -> right before the next block after b2
+  const b2Index = blocks.findIndex((b) => b.id === "b2");
+  assert.equal(getCurrentTimeInsertionIndex(blocks, 10 * 60 + 15), b2Index + 1);
+
+  // During last block -> sortedBlocks.length
+  const lastStart = parseTimeToMinutes(blocks[blocks.length - 1].startTime)!;
+  assert.equal(getCurrentTimeInsertionIndex(blocks, lastStart + 5), blocks.length);
+});
+
+test("normalizeSchoolData rejects empty blocks/courses and repairs missing teacher availability or invalid roles", () => {
+  const seed = createInitialGuacoldaData();
+  const expectedClassIds = seed.blocks
+    .filter((b) => b.kind === "class")
+    .map((b) => b.id);
+
+  assert.equal(
+    normalizeSchoolData({ ...seed, blocks: [] }),
+    null,
+    "Should reject payload with empty blocks"
+  );
+  assert.equal(
+    normalizeSchoolData({ ...seed, courses: [] }),
+    null,
+    "Should reject payload with empty courses"
+  );
+
+  const repaired = normalizeSchoolData({
+    blocks: seed.blocks,
+    courses: seed.courses,
+    subjects: seed.subjects,
+    teachers: [
+      {
+        id: "t-repair",
+        name: "Prof. Reparado",
+        email: "r@liceo.cl",
+        role: "unknown-role",
+        subjectIds: ["sub-len", 123],
+        maxWeeklyBlocks: 0,
+        availability: { lunes: ["b1"] }, // missing martes..viernes
+      },
+    ],
+    requirements: [],
+    entries: [],
+  });
+
+  assert.ok(repaired, "Should repair partially malformed teacher record");
+  assert.equal(repaired.teachers.length, 1);
+  assert.equal(repaired.teachers[0].role, "asignatura");
+  assert.deepEqual(repaired.teachers[0].subjectIds, ["sub-len"]);
+  assert.equal(repaired.teachers[0].maxWeeklyBlocks, 16);
+  assert.deepEqual(repaired.teachers[0].availability.lunes, ["b1"]);
+  assert.deepEqual(repaired.teachers[0].availability.martes, expectedClassIds);
+  assert.deepEqual(repaired.teachers[0].availability.viernes, expectedClassIds);
 });

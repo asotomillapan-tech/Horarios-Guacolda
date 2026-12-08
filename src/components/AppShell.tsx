@@ -7,31 +7,20 @@ import {
   Calendar,
   ChevronLeft,
   Clock,
-  FileBarChart2,
-  GraduationCap,
+  Download,
   LayoutGrid,
-  LogIn,
-  LogOut,
+  Menu,
+  ShieldCheck,
   SlidersHorizontal,
-  User,
-  UserCog,
   Users,
 } from "lucide-react";
-import { UserProfile, UserRole } from "../types/academic";
-import { USER_ROLE_LABELS } from "../utils/rbac";
 import { OfflineIndicator, PWAInstallButton } from "./PWAInstallButton";
 import { GuacoldaCrest } from "./GuacoldaCrest";
 
 interface AppShellProps {
-  user: UserProfile | null;
-  effectiveRole: UserRole;
-  isDirective: boolean;
-  isRolePreviewActive?: boolean;
-  onExitRolePreview?: () => void;
   violationCount: number;
+  lastSavedAt: string | null;
   notice: string | null;
-  onGoogleLogin: () => void;
-  onLogout: () => void;
   children: ReactNode;
 }
 
@@ -39,37 +28,23 @@ const MANAGEMENT_ROUTES = [
   { path: "/profesores", label: "Profesores", icon: Users },
   { path: "/asignaturas", label: "Asignaturas y Plan", icon: BookOpen },
   { path: "/jornada", label: "Jornada Escolar", icon: Clock },
-  { path: "/usuarios", label: "Usuarios y Roles", icon: UserCog },
-  { path: "/reportes", label: "Reportes y Respaldo", icon: FileBarChart2 },
 ] as const;
 
-type DockId = "resumen" | "horarios" | "notas" | "gestion";
+type DockId = "resumen" | "horarios" | "gestion" | "reportes";
 
-function getDockItems(isDirective: boolean): ReadonlyArray<{
+const DOCK_ITEMS: ReadonlyArray<{
   id: DockId;
   path: string;
   label: string;
   icon: typeof LayoutGrid;
-}> {
-  if (isDirective) {
-    return [
-      { id: "resumen", path: "/", label: "Resumen", icon: LayoutGrid },
-      { id: "horarios", path: "/horarios", label: "Horarios", icon: Calendar },
-      { id: "notas", path: "/notas", label: "Notas", icon: GraduationCap },
-      { id: "gestion", path: "/profesores", label: "Gestión", icon: SlidersHorizontal },
-    ];
-  }
-  return [
-    { id: "resumen", path: "/", label: "Resumen", icon: LayoutGrid },
-    { id: "horarios", path: "/horarios", label: "Mi Horario", icon: Calendar },
-    { id: "notas", path: "/notas", label: "Mis Clases", icon: GraduationCap },
-  ];
-}
+}> = [
+  { id: "resumen", path: "/", label: "Resumen", icon: LayoutGrid },
+  { id: "horarios", path: "/horarios", label: "Horarios", icon: Calendar },
+  { id: "gestion", path: "/profesores", label: "Gestión", icon: SlidersHorizontal },
+  { id: "reportes", path: "/reportes", label: "Descargas", icon: Download },
+];
 
-function getRouteMeta(
-  pathname: string,
-  isDirective: boolean
-): {
+function getRouteMeta(pathname: string): {
   title: string;
   subtitle: string;
   showBack: boolean;
@@ -87,9 +62,7 @@ function getRouteMeta(
   if (pathname === "/") {
     return {
       title: "Resumen",
-      subtitle: isDirective
-        ? `${formattedDate} · Gestión Directiva`
-        : `${formattedDate} · Portal Docente`,
+      subtitle: `${formattedDate} · Liceo TP Guacolda`,
       showBack: false,
       isManagement: false,
       dockId: "resumen",
@@ -97,44 +70,11 @@ function getRouteMeta(
   }
   if (pathname.startsWith("/horarios")) {
     return {
-      title: isDirective ? "Horarios" : "Mi Horario",
-      subtitle: isDirective
-        ? "Plan Oficial 42 hrs · Liceo TP Guacolda"
-        : "Horario personal de clases y curso en jefatura",
+      title: "Horarios",
+      subtitle: "Plan Oficial 42 hrs · Por Curso y Por Profesor",
       showBack: false,
       isManagement: false,
       dockId: "horarios",
-    };
-  }
-  if (pathname.startsWith("/notas")) {
-    return {
-      title: isDirective ? "Libro de Notas" : "Mis Clases",
-      subtitle: isDirective
-        ? "Calificaciones, asistencia y analítica directiva"
-        : "Calificaciones y control de asistencia de mis asignaturas",
-      showBack: true,
-      isManagement: false,
-      dockId: "notas",
-    };
-  }
-  if (pathname.startsWith("/perfil")) {
-    return {
-      title: isDirective ? "Perfil y Base de Datos" : "Mi Perfil",
-      subtitle: isDirective
-        ? "Autenticación Google, roles y Turso"
-        : "Cuenta institucional y rol asignado",
-      showBack: true,
-      isManagement: false,
-      dockId: null,
-    };
-  }
-  if (pathname.startsWith("/usuarios")) {
-    return {
-      title: "Usuarios y Roles",
-      subtitle: "Control de acceso y vinculación docente del establecimiento",
-      showBack: true,
-      isManagement: true,
-      dockId: "gestion",
     };
   }
   if (pathname.startsWith("/asignaturas")) {
@@ -157,11 +97,20 @@ function getRouteMeta(
   }
   if (pathname.startsWith("/reportes")) {
     return {
-      title: "Evaluación y Reportes",
-      subtitle: "Respaldo local, auditoría y exportación PDF / Excel",
+      title: "Descargas y Respaldo",
+      subtitle: "Horarios por curso y profesor (PDF / Excel) y caché local",
+      showBack: false,
+      isManagement: false,
+      dockId: "reportes",
+    };
+  }
+  if (pathname.startsWith("/privacidad")) {
+    return {
+      title: "Privacidad",
+      subtitle: "Política de uso abierto y almacenamiento local",
       showBack: true,
-      isManagement: true,
-      dockId: "gestion",
+      isManagement: false,
+      dockId: null,
     };
   }
   return {
@@ -173,23 +122,24 @@ function getRouteMeta(
   };
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "LG";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+function formatSavedTime(iso: string | null): string {
+  if (!iso) return "Caché local activo";
+  try {
+    const t = new Date(iso).toLocaleTimeString("es-CL", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    return `Guardado local · ${t}`;
+  } catch {
+    return "Caché local activo";
+  }
 }
 
 export function AppShell({
-  user,
-  effectiveRole,
-  isDirective,
-  isRolePreviewActive = false,
-  onExitRolePreview,
   violationCount,
+  lastSavedAt,
   notice,
-  onGoogleLogin,
-  onLogout,
   children,
 }: AppShellProps) {
   const location = useLocation();
@@ -197,9 +147,7 @@ export function AppShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const meta = getRouteMeta(location.pathname, isDirective);
-  const dockItems = getDockItems(isDirective);
-  const roleLabel = USER_ROLE_LABELS[effectiveRole];
+  const meta = getRouteMeta(location.pathname);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -225,7 +173,7 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-white text-[#111318] flex flex-col">
-      {/* Top Editorial Header matching References 1–3 */}
+      {/* Top Editorial Header */}
       <header className="sticky top-0 z-40 bg-white/92 backdrop-blur-md safe-pt">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-8 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -258,20 +206,11 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {isRolePreviewActive && onExitRolePreview && (
-              <button
-                type="button"
-                onClick={onExitRolePreview}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-full bg-[#111318] text-white text-xs font-semibold hover:bg-[#262932] transition-colors whitespace-nowrap"
-              >
-                Volver a Directiva
-              </button>
-            )}
-            {isDirective && violationCount > 0 && (
+            {violationCount > 0 && (
               <button
                 type="button"
                 onClick={() => navigate("/horarios")}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FDF2F2] text-[#B91C1C] text-xs font-semibold hover:bg-[#FCE5E5] transition-colors"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FDF2F2] text-[#B91C1C] text-xs font-semibold hover:bg-[#FCE5E5] transition-colors whitespace-nowrap"
               >
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -284,26 +223,17 @@ export function AppShell({
               <PWAInstallButton compact />
             </div>
 
-            {/* Avatar Menu Button matching Reference 3 */}
+            {/* Institutional Menu Dropdown */}
             <div className="relative" ref={menuRef}>
               <button
                 type="button"
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                aria-label="Abrir menú de perfil y secciones"
-                className="relative h-10 w-10 rounded-full overflow-hidden bg-[#111318] text-white flex items-center justify-center font-display text-xs font-bold ring-2 ring-black/8 hover:ring-black/20 transition-all shrink-0"
+                aria-label="Abrir menú de secciones y privacidad"
+                className="relative h-10 w-10 rounded-full bg-[#F3F4F6] text-[#111318] hover:bg-[#E5E7EB] flex items-center justify-center transition-colors shrink-0"
               >
-                {user?.avatarUrl ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <span>{user ? getInitials(user.name) : "LG"}</span>
-                )}
+                <Menu className="h-4 w-4" aria-hidden="true" />
               </button>
 
               <AnimatePresence>
@@ -320,142 +250,69 @@ export function AppShell({
                       <GuacoldaCrest variant="shield" className="h-10 w-auto shrink-0" />
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#111318] truncate">
-                          {user ? user.name : "Liceo TP Guacolda"}
+                          Liceo TP Guacolda
                         </p>
                         <p className="text-xs text-[#6B7280] truncate mt-0.5">
-                          {user ? user.email : "Cholchol"}
+                          Chol-Chol · Uso abierto
                         </p>
-                        <p className="text-[11px] font-semibold text-[#A5000E] mt-1">
-                          {roleLabel}
+                        <p className="text-[11px] font-mono text-[#6B7280] mt-0.5 tabular-nums">
+                          {formatSavedTime(lastSavedAt)}
                         </p>
                       </div>
                     </div>
 
                     <div className="space-y-0.5">
                       <Link
-                        to="/perfil"
+                        to="/horarios"
                         role="menuitem"
                         className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
                       >
-                        <User className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
-                        <span>{isDirective ? "Perfil y Turso" : "Mi Perfil"}</span>
+                        <Calendar className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Horarios (Curso / Profesor)</span>
                       </Link>
-                      {!isDirective && (
-                        <Link
-                          to="/horarios"
-                          role="menuitem"
-                          className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                        >
-                          <Calendar
-                            className="h-4 w-4 text-[#6B7280]"
-                            aria-hidden="true"
-                          />
-                          <span>Mi Horario</span>
-                        </Link>
-                      )}
                       <Link
-                        to="/notas"
+                        to="/profesores"
                         role="menuitem"
                         className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
                       >
-                        <GraduationCap
-                          className="h-4 w-4 text-[#6B7280]"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {isDirective ? "Libro de Notas" : "Notas y Asistencia"}
-                        </span>
+                        <Users className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Profesores</span>
                       </Link>
-
-                      {isDirective && (
-                        <>
-                          <Link
-                            to="/profesores"
-                            role="menuitem"
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                          >
-                            <Users
-                              className="h-4 w-4 text-[#6B7280]"
-                              aria-hidden="true"
-                            />
-                            <span>Profesores</span>
-                          </Link>
-                          <Link
-                            to="/asignaturas"
-                            role="menuitem"
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                          >
-                            <BookOpen
-                              className="h-4 w-4 text-[#6B7280]"
-                              aria-hidden="true"
-                            />
-                            <span>Asignaturas y Plan</span>
-                          </Link>
-                          <Link
-                            to="/jornada"
-                            role="menuitem"
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                          >
-                            <Clock
-                              className="h-4 w-4 text-[#6B7280]"
-                              aria-hidden="true"
-                            />
-                            <span>Jornada Escolar</span>
-                          </Link>
-                          <Link
-                            to="/usuarios"
-                            role="menuitem"
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                          >
-                            <UserCog
-                              className="h-4 w-4 text-[#6B7280]"
-                              aria-hidden="true"
-                            />
-                            <span>Usuarios y Roles</span>
-                          </Link>
-                          <Link
-                            to="/reportes"
-                            role="menuitem"
-                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                          >
-                            <FileBarChart2
-                              className="h-4 w-4 text-[#6B7280]"
-                              aria-hidden="true"
-                            />
-                            <span>Evaluación y Reportes</span>
-                          </Link>
-                        </>
-                      )}
+                      <Link
+                        to="/asignaturas"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
+                      >
+                        <BookOpen className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Asignaturas y Plan</span>
+                      </Link>
+                      <Link
+                        to="/jornada"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
+                      >
+                        <Clock className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Jornada Escolar</span>
+                      </Link>
+                      <Link
+                        to="/reportes"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#111318] hover:bg-[#F3F4F6] transition-colors"
+                      >
+                        <Download className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Descargas y Respaldo</span>
+                      </Link>
                     </div>
 
                     <div className="mt-1.5 pt-1.5 border-t border-black/6">
-                      {user ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onLogout();
-                          }}
-                          className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#B91C1C] hover:bg-[#FDF2F2] transition-colors"
-                        >
-                          <LogOut className="h-4 w-4" aria-hidden="true" />
-                          <span>Cerrar sesión</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onGoogleLogin();
-                          }}
-                          className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-[#111318] hover:bg-[#F3F4F6] transition-colors"
-                        >
-                          <LogIn className="h-4 w-4 text-[#111318]" aria-hidden="true" />
-                          <span>Iniciar sesión con Google</span>
-                        </button>
-                      )}
+                      <Link
+                        to="/privacidad"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium text-[#4B5563] hover:text-[#111318] hover:bg-[#F3F4F6] transition-colors"
+                      >
+                        <ShieldCheck className="h-4 w-4 text-[#6B7280]" aria-hidden="true" />
+                        <span>Política de Privacidad</span>
+                      </Link>
                     </div>
                   </motion.div>
                 )}
@@ -464,11 +321,11 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Sub-navigation pill strip when inside Management routes (Directive ONLY) */}
-        {isDirective && meta.isManagement && (
+        {/* Sub-navigation strip when inside Management routes */}
+        {meta.isManagement && (
           <div className="max-w-[1360px] mx-auto px-4 sm:px-8 pb-3">
             <nav
-              aria-label="Secciones de gestión directiva"
+              aria-label="Secciones de gestión"
               className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#F3F4F6] overflow-x-auto max-w-full touch-scroll-x"
             >
               {MANAGEMENT_ROUTES.map((item) => {
@@ -526,17 +383,44 @@ export function AppShell({
       </AnimatePresence>
 
       {/* Main Content Canvas */}
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-8 pt-2 pb-32">
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-8 pt-2 pb-10">
         {children}
       </main>
 
-      {/* Centered Floating Bottom Pill Dock matching References 1–3 */}
+      {/* Quiet Editorial Footer with Privacy Policy Link */}
+      <footer className="w-full max-w-[1360px] mx-auto px-4 sm:px-8 pt-4 pb-28 border-t border-black/6 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6B7280]">
+        <p>
+          Liceo Intercultural Técnico Profesional Guacolda · Chol-Chol ·{" "}
+          <span className="font-mono tabular-nums">
+            {formatSavedTime(lastSavedAt)}
+          </span>
+        </p>
+        <div className="flex items-center gap-4">
+          <Link
+            to="/reportes"
+            className="hover:text-[#111318] transition-colors whitespace-nowrap"
+          >
+            Descargas PDF / Excel
+          </Link>
+          <span aria-hidden="true" className="text-black/15">
+            ·
+          </span>
+          <Link
+            to="/privacidad"
+            className="hover:text-[#111318] transition-colors whitespace-nowrap"
+          >
+            Política de Privacidad
+          </Link>
+        </div>
+      </footer>
+
+      {/* Centered Floating Bottom Pill Dock */}
       <nav
         aria-label="Navegación principal"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 safe-pb max-w-[96vw]"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 safe-pb max-w-[calc(100vw-16px)]"
       >
         <div className="flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-full bg-[#F3F4F6]/95 backdrop-blur-md border border-black/8 shadow-[0_12px_36px_rgba(17,19,24,0.12)]">
-          {dockItems.map((item) => {
+          {DOCK_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = meta.dockId === item.id;
             return (
@@ -544,7 +428,7 @@ export function AppShell({
                 key={item.id}
                 to={item.path}
                 aria-current={active ? "page" : undefined}
-                className={`relative inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                className={`relative inline-flex items-center gap-1 sm:gap-2 min-h-[38px] px-2.5 sm:px-5 py-2 sm:py-2.5 rounded-full text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                   active
                     ? "text-white"
                     : "text-[#374151] hover:text-[#111318]"
@@ -562,7 +446,7 @@ export function AppShell({
                   />
                 )}
                 <Icon
-                  className="relative z-10 h-4 w-4 shrink-0"
+                  className="relative z-10 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0"
                   aria-hidden="true"
                 />
                 <span className="relative z-10">{item.label}</span>
