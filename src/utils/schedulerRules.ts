@@ -4,11 +4,14 @@ import {
   DayBlockSchedule,
   DayOfWeek,
   RuleViolation,
+  SPECIALTY_WORKSHOP_LABELS,
   ScheduleEntry,
   SchoolData,
   Subject,
+  TP_SPECIALTIES,
   Teacher,
   TimeBlock,
+  TpSpecialtyType,
   getSubjectPlans,
   subjectMatchesPlan,
 } from "../types/schedule";
@@ -208,19 +211,126 @@ export function isTeacherAssignedToCourse(
   return teacher.courseIds.includes(courseId);
 }
 
+export function getSubjectWorkshopSpecialty(
+  subject: Subject | undefined,
+  course?: Course
+): TpSpecialtyType | null {
+  if (!subject || !subject.usesSpecialtyWorkshop) return null;
+  const plans = getSubjectPlans(subject);
+  if (
+    course &&
+    course.specialty !== "plan_general" &&
+    plans.includes(course.specialty)
+  ) {
+    return course.specialty;
+  }
+  const firstTp = plans.find((p): p is TpSpecialtyType =>
+    (TP_SPECIALTIES as string[]).includes(p)
+  );
+  return firstTp ?? null;
+}
+
+export function isAfternoonBlock(
+  blocks: TimeBlock[],
+  blockId: string,
+  day: DayOfWeek
+): boolean {
+  const sortedForDay = getSortedBlocksForDay(blocks, day);
+  const target = sortedForDay.find((b) => b.id === blockId);
+  if (target) {
+    const lunch = sortedForDay.find((b) => b.kind === "lunch");
+    if (lunch) return target.order > lunch.order;
+    const mins = parseTimeToMinutes(target.startTime);
+    return mins !== null && mins >= 13 * 60 + 30;
+  }
+  const rawTarget = blocks.find((b) => b.id === blockId);
+  if (!rawTarget) return false;
+  const rawLunch = blocks.find((b) => b.kind === "lunch");
+  if (rawLunch) return rawTarget.order > rawLunch.order;
+  const mins = parseTimeToMinutes(rawTarget.startTime);
+  return mins !== null && mins >= 13 * 60 + 30;
+}
+
+export function getConsecutiveClassBlockPairsForDay(
+  blocks: TimeBlock[],
+  day: DayOfWeek,
+  durationEach = 2
+): Array<[TimeBlock, TimeBlock]> {
+  const sortedForDay = getSortedBlocksForDay(blocks, day);
+  const pairs: Array<[TimeBlock, TimeBlock]> = [];
+  let prevClass: TimeBlock | null = null;
+  for (const block of sortedForDay) {
+    if (block.kind === "lunch") {
+      prevClass = null;
+      continue;
+    }
+    if (block.kind === "class") {
+      if (
+        prevClass &&
+        prevClass.pedagogicalHours === durationEach &&
+        block.pedagogicalHours === durationEach
+      ) {
+        pairs.push([prevClass, block]);
+      }
+      prevClass = block;
+    }
+  }
+  return pairs;
+}
+
+export function areBlocksConsecutiveOnDay(
+  blocks: TimeBlock[],
+  day: DayOfWeek,
+  blockIds: string[]
+): boolean {
+  if (blockIds.length <= 1) return true;
+  const uniqueIds = Array.from(new Set(blockIds));
+  if (uniqueIds.length !== blockIds.length) return false;
+
+  const sortedForDay = getSortedBlocksForDay(blocks, day);
+  const segments: string[][] = [];
+  let currentSegment: string[] = [];
+
+  for (const block of sortedForDay) {
+    if (block.kind === "lunch") {
+      if (currentSegment.length > 0) {
+        segments.push(currentSegment);
+        currentSegment = [];
+      }
+      continue;
+    }
+    if (block.kind === "class") {
+      currentSegment.push(block.id);
+    }
+  }
+  if (currentSegment.length > 0) {
+    segments.push(currentSegment);
+  }
+
+  const targetSegment = segments.find((seg) => seg.includes(uniqueIds[0]));
+  if (!targetSegment) return false;
+
+  const indices: number[] = [];
+  for (const id of uniqueIds) {
+    const idx = targetSegment.indexOf(id);
+    if (idx === -1) return false;
+    indices.push(idx);
+  }
+  indices.sort((a, b) => a - b);
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i] !== indices[i - 1] + 1) return false;
+  }
+  return true;
+}
+
 export function getDefaultRoomForSubject(
   subject: Subject | undefined,
   course: Course
 ): string {
   if (!subject) return course.room;
-  const plans = getSubjectPlans(subject);
-  // Multi-plan transversal modules (e.g. Interculturalidad y Desarrollo) use the course base room
-  if (plans.length === 1) {
-    const only = plans[0];
-    if (only === "gastronomia_cocina") return "Taller Gastronomía";
-    if (only === "atencion_enfermeria") return "Sala Simulación Enfermería";
-    if (only === "administracion_rrhh") return "Laboratorio Administración";
-    if (only === "atencion_parvulos") return "Sala Taller Párvulos";
+  const workshopSpec = getSubjectWorkshopSpecialty(subject, course);
+  if (workshopSpec) {
+    return SPECIALTY_WORKSHOP_LABELS[workshopSpec];
   }
   return course.room;
 }
@@ -344,25 +454,52 @@ export function validateAssignment(
       });
     }
 
-    // Rule 4: Same teacher cannot teach same subject twice on the same day to the same course
-    const sameSubjectSameDay = otherEntries.find(
+    // Rule 4: Same subject on the same day -> allowed ONLY if consecutiveHours is enabled and blocks are contiguous
+    const sameSubjectEntriesToday = otherEntries.filter(
       (e) =>
         e.courseId === candidate.courseId &&
         e.day === candidate.day &&
-        e.subjectId === candidate.subjectId &&
-        e.teacherId === candidate.teacherId
+        e.subjectId === candidate.subjectId
     );
-    if (sameSubjectSameDay) {
-      violations.push({
-        code: "SAME_SUBJECT_SAME_DAY",
-        severity: "error",
-        message: `${teacher.name} no puede impartir dos clases de ${subject?.name ?? "la misma asignatura"} el mismo día a ${course?.name ?? candidate.courseId}.`,
-        entryId: candidate.id,
-        courseId: candidate.courseId,
-        day: candidate.day,
-        blockId: candidate.blockId,
-        teacherId: teacher.id,
-      });
+    if (sameSubjectEntriesToday.length > 0) {
+      if (subject?.consecutiveHours) {
+        const allBlockIds = [
+          ...sameSubjectEntriesToday.map((e) => e.blockId),
+          candidate.blockId,
+        ];
+        if (
+          data.blocks &&
+          data.blocks.length > 0 &&
+          !areBlocksConsecutiveOnDay(data.blocks, candidate.day, allBlockIds)
+        ) {
+          violations.push({
+            code: "CONSECUTIVE_HOURS_SPLIT",
+            severity: "error",
+            message: `${subject.name} en ${course?.name ?? candidate.courseId} está configurado con horas juntas: sus bloques del mismo día deben quedar consecutivos sin saltos ni cruce de almuerzo.`,
+            entryId: candidate.id,
+            courseId: candidate.courseId,
+            day: candidate.day,
+            blockId: candidate.blockId,
+            teacherId: teacher.id,
+          });
+        }
+      } else {
+        const sameTeacherSameSubject = sameSubjectEntriesToday.find(
+          (e) => e.teacherId === candidate.teacherId
+        );
+        if (sameTeacherSameSubject) {
+          violations.push({
+            code: "SAME_SUBJECT_SAME_DAY",
+            severity: "error",
+            message: `${teacher.name} no puede impartir dos clases de ${subject?.name ?? "la misma asignatura"} el mismo día a ${course?.name ?? candidate.courseId}.`,
+            entryId: candidate.id,
+            courseId: candidate.courseId,
+            day: candidate.day,
+            blockId: candidate.blockId,
+            teacherId: teacher.id,
+          });
+        }
+      }
     }
   }
 
@@ -516,6 +653,79 @@ export function validateAssignment(
     }
   }
 
+  // Rule 7: Specialty workshop exclusivity (all 4 TP specialties) + Gastronomía same-day separation
+  const workshopSpec = getSubjectWorkshopSpecialty(subject, course);
+  if (workshopSpec) {
+    const workshopLabel = SPECIALTY_WORKSHOP_LABELS[workshopSpec];
+    const dayLabel =
+      DAYS_OF_WEEK.find((d) => d.id === candidate.day)?.label ?? candidate.day;
+
+    const workshopClash = otherEntries.find((e) => {
+      if (
+        e.courseId === candidate.courseId ||
+        e.day !== candidate.day ||
+        e.blockId !== candidate.blockId
+      ) {
+        return false;
+      }
+      const otherCourse = data.courses.find((c) => c.id === e.courseId);
+      const otherSubject = data.subjects.find((s) => s.id === e.subjectId);
+      return getSubjectWorkshopSpecialty(otherSubject, otherCourse) === workshopSpec;
+    });
+
+    if (workshopClash) {
+      const otherCourse = data.courses.find(
+        (c) => c.id === workshopClash.courseId
+      );
+      const otherSubject = data.subjects.find(
+        (s) => s.id === workshopClash.subjectId
+      );
+      violations.push({
+        code: "WORKSHOP_CLASH",
+        severity: "error",
+        message: `Conflicto de ${workshopLabel}: ${otherCourse?.name ?? workshopClash.courseId} ya utiliza este taller en el mismo bloque (${otherSubject?.name ?? workshopClash.subjectId}).`,
+        entryId: candidate.id,
+        courseId: candidate.courseId,
+        day: candidate.day,
+        blockId: candidate.blockId,
+        teacherId: candidate.teacherId,
+      });
+    }
+
+    if (workshopSpec === "gastronomia_cocina") {
+      const sameDayGastronomia = otherEntries.find((e) => {
+        if (e.courseId === candidate.courseId || e.day !== candidate.day) {
+          return false;
+        }
+        const otherCourse = data.courses.find((c) => c.id === e.courseId);
+        const otherSubject = data.subjects.find((s) => s.id === e.subjectId);
+        return (
+          getSubjectWorkshopSpecialty(otherSubject, otherCourse) ===
+          "gastronomia_cocina"
+        );
+      });
+
+      if (sameDayGastronomia) {
+        const otherCourse = data.courses.find(
+          (c) => c.id === sameDayGastronomia.courseId
+        );
+        const otherSubject = data.subjects.find(
+          (s) => s.id === sameDayGastronomia.subjectId
+        );
+        violations.push({
+          code: "GASTRONOMIA_WORKSHOP_SAME_DAY",
+          severity: "error",
+          message: `Conflicto diario de ${workshopLabel}: ${otherCourse?.name ?? sameDayGastronomia.courseId} ya tiene taller práctico de cocina el día ${dayLabel} (${otherSubject?.name ?? sameDayGastronomia.subjectId}). Tercero y Cuarto Medio no pueden coincidir el mismo día.`,
+          entryId: candidate.id,
+          courseId: candidate.courseId,
+          day: candidate.day,
+          blockId: candidate.blockId,
+          teacherId: candidate.teacherId,
+        });
+      }
+    }
+  }
+
   return violations;
 }
 
@@ -531,6 +741,33 @@ export function validateFullSchedule(data: SchoolData): RuleViolation[] {
         seenKeys.add(dedupeKey);
         allViolations.push(v);
       }
+    }
+  }
+
+  // Check afternoon preference warnings for practical workshops
+  const blockHoursMap = new Map(
+    data.blocks.map((b) => [b.id, b.pedagogicalHours])
+  );
+  for (const req of data.requirements) {
+    const subject = data.subjects.find((s) => s.id === req.subjectId);
+    if (!subject?.preferAfternoon) continue;
+    const matchingEntries = data.entries.filter(
+      (e) => e.courseId === req.courseId && e.subjectId === req.subjectId
+    );
+    if (matchingEntries.length === 0) continue;
+
+    const afternoonHours = matchingEntries
+      .filter((e) => isAfternoonBlock(data.blocks, e.blockId, e.day))
+      .reduce((sum, e) => sum + (blockHoursMap.get(e.blockId) ?? 2), 0);
+    const targetAfternoonHours = Math.min(4, req.weeklyHours);
+    if (afternoonHours < targetAfternoonHours) {
+      const course = data.courses.find((c) => c.id === req.courseId);
+      allViolations.push({
+        code: "WORKSHOP_AFTERNOON_REQUIRED",
+        severity: "warning",
+        message: `${subject.name} (${course?.name ?? req.courseId}) requiere jornada de tarde (post-almuerzo), pero solo registra ${afternoonHours} de ${targetAfternoonHours} hrs pedagógicas esperadas en la tarde.`,
+        courseId: req.courseId,
+      });
     }
   }
 
@@ -651,6 +888,9 @@ export function autoGenerateSchedule(
   const oneHourBlocks = classBlocks.filter((b) => b.pedagogicalHours === 1);
   const twoHourBlocks = classBlocks.filter((b) => b.pedagogicalHours === 2);
   const days = DAYS_OF_WEEK.map((d) => d.id);
+  const hasAnyConsecutiveTwoHourPair = days.some(
+    (d) => getConsecutiveClassBlockPairsForDay(data.blocks, d, 2).length > 0
+  );
 
   const workingEntries: ScheduleEntry[] = options?.keepExisting
     ? data.entries.map((e) => ({ ...e }))
@@ -665,9 +905,12 @@ export function autoGenerateSchedule(
     teacherId: string;
     supportTeacherId?: string;
     isJefatura: boolean;
-    durationHours: 1 | 2;
+    durationHours: 1 | 2 | 4;
     priority: number;
     room: string;
+    usesSpecialtyWorkshop: boolean;
+    workshopSpecialty: TpSpecialtyType | null;
+    preferAfternoon: boolean;
   }
 
   const getEligibleBlocksForDuration = (durationHours: 1 | 2): TimeBlock[] => {
@@ -712,11 +955,17 @@ export function autoGenerateSchedule(
       }
     }
 
-    const twoHourSessions = Math.floor(remainingHours / 2);
-    const oneHourSessions = remainingHours % 2;
+    const canPlaceFourHourPairs =
+      Boolean(subject.consecutiveHours) && hasAnyConsecutiveTwoHourPair;
+    const fourHourPairs = canPlaceFourHourPairs
+      ? Math.floor(remainingHours / 4)
+      : 0;
+    const leftoverHours = remainingHours - fourHourPairs * 4;
+    const twoHourSessions = Math.floor(leftoverHours / 2);
+    const oneHourSessions = leftoverHours % 2;
 
     if (!teacherId) {
-      unplacedCount += twoHourSessions + oneHourSessions;
+      unplacedCount += fourHourPairs * 2 + twoHourSessions + oneHourSessions;
       continue;
     }
 
@@ -733,12 +982,75 @@ export function autoGenerateSchedule(
         )
       : 30;
 
+    const afternoonPairAvailDays = teacher
+      ? days.filter((d) => {
+          const pairs = getConsecutiveClassBlockPairsForDay(data.blocks, d, 2);
+          return pairs.some(
+            ([bA, bB]) =>
+              isAfternoonBlock(data.blocks, bA.id, d) &&
+              isAfternoonBlock(data.blocks, bB.id, d) &&
+              isTeacherAvailable(teacher, d, bA.id) &&
+              isTeacherAvailable(teacher, d, bB.id)
+          );
+        }).length
+      : 5;
+
+    const anyPairAvailDays = teacher
+      ? days.filter((d) => {
+          const pairs = getConsecutiveClassBlockPairsForDay(data.blocks, d, 2);
+          return pairs.some(
+            ([bA, bB]) =>
+              isTeacherAvailable(teacher, d, bA.id) &&
+              isTeacherAvailable(teacher, d, bB.id)
+          );
+        }).length
+      : 5;
+
     const isJef = isJefaturaSubject(subject);
     const room = getDefaultRoomForSubject(subject, course);
+    const workshopSpecialty = getSubjectWorkshopSpecialty(subject, course);
+    const usesSpecialtyWorkshop = Boolean(workshopSpecialty);
+    const preferAfternoon = Boolean(subject.preferAfternoon);
+
+    for (let i = 0; i < fourHourPairs; i++) {
+      // Tier 0: Afternoon specialty workshops (e.g. Gastronomía 4h/6h)
+      // Tier 1: Other 4h consecutive blocks (Enfermería, Adm, Párvulos workshops, etc.)
+      const priority =
+        preferAfternoon && usesSpecialtyWorkshop
+          ? afternoonPairAvailDays * 10 + availabilityCount * 0.5
+          : 100 +
+            (usesSpecialtyWorkshop ? 0 : 40) +
+            anyPairAvailDays * 5 +
+            availabilityCount * 0.5;
+      tasks.push({
+        courseId: course.id,
+        subjectId: subject.id,
+        teacherId,
+        supportTeacherId: req.supportTeacherId,
+        isJefatura: isJef,
+        durationHours: 4,
+        priority,
+        room,
+        usesSpecialtyWorkshop,
+        workshopSpecialty,
+        preferAfternoon,
+      });
+    }
 
     for (let i = 0; i < twoHourSessions; i++) {
-      const priority =
-        (isJef ? 0 : 500) + availabilityCount * 2 - req.weeklyHours * 3;
+      // Tier 2: Leftover 2h afternoon specialty workshops
+      // Tier 3: Jefatura (2h)
+      // Tier 5: Other 2h workshops (500) then regular 2h subjects (600)
+      let priority: number;
+      if (isJef) {
+        priority = 300 + availabilityCount;
+      } else if (preferAfternoon && usesSpecialtyWorkshop) {
+        priority = 200 + afternoonPairAvailDays * 10 + availabilityCount * 0.5;
+      } else if (usesSpecialtyWorkshop) {
+        priority = 500 + availabilityCount * 2 - req.weeklyHours * 3;
+      } else {
+        priority = 600 + availabilityCount * 2 - req.weeklyHours * 3;
+      }
       tasks.push({
         courseId: course.id,
         subjectId: subject.id,
@@ -748,11 +1060,14 @@ export function autoGenerateSchedule(
         durationHours: 2,
         priority,
         room,
+        usesSpecialtyWorkshop,
+        workshopSpecialty,
+        preferAfternoon,
       });
     }
 
     for (let i = 0; i < oneHourSessions; i++) {
-      // Anchor 1-hour sessions right after Jefatura because 1-hour slots (e.g. Bloque 4) are scarce (5/week)
+      // Tier 3 (Jefatura 1h) or Tier 4 (1h regular sessions, e.g. Bloque 4)
       const oneHourAvailCount = teacher
         ? days.reduce(
             (acc, d) =>
@@ -766,7 +1081,7 @@ export function autoGenerateSchedule(
           )
         : 5;
       const priority =
-        (isJef ? 0 : 200) + oneHourAvailCount * 10 + availabilityCount;
+        (isJef ? 300 : 400) + oneHourAvailCount * 10 + availabilityCount;
       tasks.push({
         courseId: course.id,
         subjectId: subject.id,
@@ -776,6 +1091,9 @@ export function autoGenerateSchedule(
         durationHours: 1,
         priority,
         room,
+        usesSpecialtyWorkshop,
+        workshopSpecialty,
+        preferAfternoon,
       });
     }
   }
@@ -785,7 +1103,8 @@ export function autoGenerateSchedule(
   const pickSupportTeacherId = (
     task: Task,
     day: DayOfWeek,
-    blockId: string
+    blockId: string,
+    entriesSnapshot: ScheduleEntry[] = workingEntries
   ): string | null => {
     if (!task.supportTeacherId) return null;
 
@@ -793,12 +1112,12 @@ export function autoGenerateSchedule(
       const st = data.teachers.find((t) => t.id === candidateSupportId);
       if (!st || st.role !== "diferencial") return false;
       const currentLoad = getTeacherAssignedBlocks(
-        workingEntries,
+        entriesSnapshot,
         st.id
       ).length;
       if (currentLoad >= st.maxWeeklyBlocks) return false;
       const check = validateAssignment(
-        { ...data, entries: workingEntries },
+        { ...data, entries: entriesSnapshot },
         {
           courseId: task.courseId,
           day,
@@ -831,7 +1150,112 @@ export function autoGenerateSchedule(
     return altSupport ? altSupport.id : null;
   };
 
+  const courseHasWorkshopOnDay = (
+    courseId: string,
+    day: DayOfWeek,
+    spec: TpSpecialtyType
+  ): boolean => {
+    const course = data.courses.find((c) => c.id === courseId);
+    return workingEntries.some((e) => {
+      if (e.courseId !== courseId || e.day !== day) return false;
+      const s = data.subjects.find((sub) => sub.id === e.subjectId);
+      return getSubjectWorkshopSpecialty(s, course) === spec;
+    });
+  };
+
   for (const task of tasks) {
+    // Handle 4-hour consecutive pairs
+    if (task.durationHours === 4) {
+      const preferredDays: DayOfWeek[] = [
+        "lunes",
+        "martes",
+        "miercoles",
+        "jueves",
+        "viernes",
+      ];
+      const rankedDays = [...preferredDays].sort((dA, dB) => {
+        const countA = workingEntries.filter(
+          (e) => e.courseId === task.courseId && e.day === dA
+        ).length;
+        const countB = workingEntries.filter(
+          (e) => e.courseId === task.courseId && e.day === dB
+        ).length;
+        return countA - countB;
+      });
+
+      const tryPlacePair = (afternoonOnly: boolean): boolean => {
+        for (const day of rankedDays) {
+          const pairs = getConsecutiveClassBlockPairsForDay(data.blocks, day, 2);
+          const filteredPairs = afternoonOnly
+            ? pairs.filter(
+                ([bA, bB]) =>
+                  isAfternoonBlock(data.blocks, bA.id, day) &&
+                  isAfternoonBlock(data.blocks, bB.id, day)
+              )
+            : pairs;
+
+          for (const [blockA, blockB] of filteredPairs) {
+            const occupied = workingEntries.some(
+              (e) =>
+                e.courseId === task.courseId &&
+                e.day === day &&
+                (e.blockId === blockA.id || e.blockId === blockB.id)
+            );
+            if (occupied) continue;
+
+            const supportA = pickSupportTeacherId(task, day, blockA.id);
+            const candidateA: ScheduleEntry = {
+              id: `ent-${task.courseId}-${day}-${blockA.id}`,
+              courseId: task.courseId,
+              day,
+              blockId: blockA.id,
+              subjectId: task.subjectId,
+              teacherId: task.teacherId,
+              supportTeacherId: supportA,
+              room: task.room,
+            };
+            const violA = validateAssignment(
+              { ...data, entries: workingEntries },
+              candidateA
+            ).filter((v) => v.severity === "error");
+            if (violA.length > 0) continue;
+
+            const withA = [...workingEntries, candidateA];
+            const supportB = pickSupportTeacherId(task, day, blockB.id, withA);
+            const candidateB: ScheduleEntry = {
+              id: `ent-${task.courseId}-${day}-${blockB.id}`,
+              courseId: task.courseId,
+              day,
+              blockId: blockB.id,
+              subjectId: task.subjectId,
+              teacherId: task.teacherId,
+              supportTeacherId: supportB,
+              room: task.room,
+            };
+            const violB = validateAssignment(
+              { ...data, entries: withA },
+              candidateB
+            ).filter((v) => v.severity === "error");
+            if (violB.length > 0) continue;
+
+            workingEntries.push(candidateA, candidateB);
+            placedCount += 2;
+            return true;
+          }
+        }
+        return false;
+      };
+
+      let placedPair = task.preferAfternoon ? tryPlacePair(true) : false;
+      if (!placedPair) {
+        placedPair = tryPlacePair(false);
+      }
+      if (!placedPair) {
+        unplacedCount += 2;
+      }
+      continue;
+    }
+
     const eligibleBlocks = getEligibleBlocksForDuration(task.durationHours);
     const preferredDays: DayOfWeek[] = task.isJefatura
       ? ["miercoles", "jueves", "martes", "viernes", "lunes"]
@@ -848,53 +1272,90 @@ export function autoGenerateSchedule(
       return countA - countB;
     });
 
-    let placed = false;
+    const tryPlaceSingle = (
+      candidateDays: DayOfWeek[],
+      blockFilter?: (block: TimeBlock, day: DayOfWeek) => boolean
+    ): boolean => {
+      for (const day of candidateDays) {
+        const orderedBlocks = task.isJefatura
+          ? [...eligibleBlocks].reverse()
+          : eligibleBlocks;
 
-    for (const day of rankedDays) {
-      if (placed) break;
-      const orderedBlocks = task.isJefatura
-        ? [...eligibleBlocks].reverse()
-        : eligibleBlocks;
+        for (const block of orderedBlocks) {
+          if (!isBlockEnabledOnDay(block, day)) continue;
+          if (blockFilter && !blockFilter(block, day)) continue;
+          const occupied = workingEntries.some(
+            (e) =>
+              e.courseId === task.courseId &&
+              e.day === day &&
+              e.blockId === block.id
+          );
+          if (occupied) continue;
 
-      for (const block of orderedBlocks) {
-        if (!isBlockEnabledOnDay(block, day)) continue;
-        const occupied = workingEntries.some(
-          (e) =>
-            e.courseId === task.courseId &&
-            e.day === day &&
-            e.blockId === block.id
-        );
-        if (occupied) continue;
+          const supportId = pickSupportTeacherId(task, day, block.id);
 
-        const supportId = pickSupportTeacherId(task, day, block.id);
+          const candidate: ScheduleEntry = {
+            id: `ent-${task.courseId}-${day}-${block.id}`,
+            courseId: task.courseId,
+            day,
+            blockId: block.id,
+            subjectId: task.subjectId,
+            teacherId: task.teacherId,
+            supportTeacherId: supportId,
+            room: task.room,
+          };
 
-        const candidate: ScheduleEntry = {
-          id: `ent-${task.courseId}-${day}-${block.id}`,
-          courseId: task.courseId,
-          day,
-          blockId: block.id,
-          subjectId: task.subjectId,
-          teacherId: task.teacherId,
-          supportTeacherId: supportId,
-          room: task.room,
-        };
+          const violations = validateAssignment(
+            { ...data, entries: workingEntries },
+            candidate
+          ).filter((v) => v.severity === "error");
 
-        const violations = validateAssignment(
-          { ...data, entries: workingEntries },
-          candidate
-        ).filter((v) => v.severity === "error");
-
-        if (violations.length === 0) {
-          workingEntries.push(candidate);
-          placedCount++;
-          placed = true;
-          break;
+          if (violations.length === 0) {
+            workingEntries.push(candidate);
+            placedCount++;
+            return true;
+          }
         }
       }
+      return false;
+    };
+
+    let placed = false;
+
+    if (task.preferAfternoon) {
+      // 1. Prefer afternoon slots first
+      placed = tryPlaceSingle(rankedDays, (blk, d) =>
+        isAfternoonBlock(data.blocks, blk.id, d)
+      );
+      // 2. Fallback to morning slots, prioritizing days where this course already uses this workshop
+      if (!placed) {
+        const morningDays = task.workshopSpecialty
+          ? [...rankedDays].sort((dA, dB) => {
+              const hasA = courseHasWorkshopOnDay(
+                task.courseId,
+                dA,
+                task.workshopSpecialty!
+              )
+                ? 0
+                : 1;
+              const hasB = courseHasWorkshopOnDay(
+                task.courseId,
+                dB,
+                task.workshopSpecialty!
+              )
+                ? 0
+                : 1;
+              return hasA - hasB;
+            })
+          : rankedDays;
+        placed = tryPlaceSingle(morningDays);
+      }
+    } else {
+      placed = tryPlaceSingle(rankedDays);
     }
 
     if (!placed) {
-      // Single-move relocation repair pass preserving block pedagogicalHours
+      // Single-move relocation repair pass preserving block pedagogicalHours and consecutive pairs
       outerRepair: for (const day of rankedDays) {
         for (const block of eligibleBlocks) {
           if (!isBlockEnabledOnDay(block, day)) continue;
@@ -906,6 +1367,12 @@ export function autoGenerateSchedule(
           );
           if (blockerIdx === -1) continue;
           const blocker = workingEntries[blockerIdx];
+          const blockerSubject = data.subjects.find(
+            (s) => s.id === blocker.subjectId
+          );
+          // Do not split consecutive-hour workshop pairs during single-slot repair
+          if (blockerSubject?.consecutiveHours) continue;
+
           const withoutBlocker = workingEntries.filter(
             (_, i) => i !== blockerIdx
           );

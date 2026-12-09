@@ -34,6 +34,22 @@ export type SpecialtyType =
   | "administracion_rrhh"
   | "atencion_parvulos";
 
+export type TpSpecialtyType = Exclude<SpecialtyType, "plan_general">;
+
+export const TP_SPECIALTIES: TpSpecialtyType[] = [
+  "gastronomia_cocina",
+  "atencion_enfermeria",
+  "administracion_rrhh",
+  "atencion_parvulos",
+];
+
+export const SPECIALTY_WORKSHOP_LABELS: Record<TpSpecialtyType, string> = {
+  gastronomia_cocina: "Taller Gastronomía",
+  atencion_enfermeria: "Sala Simulación Enfermería",
+  administracion_rrhh: "Laboratorio Administración",
+  atencion_parvulos: "Sala Taller Párvulos",
+};
+
 export const SPECIALTY_LABELS: Record<SpecialtyType, string> = {
   plan_general: "Plan General",
   gastronomia_cocina: "Gastronomía mención Cocina",
@@ -100,6 +116,9 @@ export interface Subject {
   accentColor: string;
   supportRecommended?: boolean;
   curriculumRef?: string;
+  usesSpecialtyWorkshop?: boolean;
+  consecutiveHours?: boolean;
+  preferAfternoon?: boolean;
 }
 
 export function getSubjectPlans(
@@ -112,6 +131,14 @@ export function getSubjectPlans(
     return [subject.planType];
   }
   return ["plan_general"];
+}
+
+export function isSpecialtySubject(
+  subject: Pick<Subject, "planTypes"> | undefined
+): boolean {
+  if (!subject) return false;
+  const plans = getSubjectPlans(subject);
+  return plans.some((p) => (TP_SPECIALTIES as string[]).includes(p));
 }
 
 export function subjectMatchesPlan(
@@ -183,6 +210,10 @@ export type ViolationCode =
   | "SUPPORT_TEACHER_CLASH"
   | "SUPPORT_TEACHER_NOT_ASSIGNED_TO_COURSE"
   | "SAME_SUBJECT_SAME_DAY"
+  | "CONSECUTIVE_HOURS_SPLIT"
+  | "WORKSHOP_CLASH"
+  | "GASTRONOMIA_WORKSHOP_SAME_DAY"
+  | "WORKSHOP_AFTERNOON_REQUIRED"
   | "HOMEROOM_CONSEJO_CONFLICT"
   | "WRONG_JEFATURA_GRADE"
   | "TEACHER_OVER_CAPACITY";

@@ -4,6 +4,7 @@ import {
   Course,
   DAYS_OF_WEEK,
   DayOfWeek,
+  SPECIALTY_WORKSHOP_LABELS,
   ScheduleEntry,
   SchoolData,
   TimeBlock,
@@ -14,6 +15,7 @@ import {
   getDefaultRoomForSubject,
   getExpectedJefaturaKindForGrade,
   getHomeroomTeacherForCourse,
+  getSubjectWorkshopSpecialty,
   isJefaturaSubject,
   isTeacherAssignedToCourse,
   isTeacherAvailable,
@@ -157,6 +159,11 @@ export function SlotEditorModal({
   const dayLabel = DAYS_OF_WEEK.find((d) => d.id === day)?.label ?? day;
   const daySched = getBlockScheduleForDay(block, day);
   const homeroomTeacher = getHomeroomTeacherForCourse(data.teachers, course.id);
+  const selectedSubject = data.subjects.find((s) => s.id === subjectId);
+  const selectedWorkshopSpec = getSubjectWorkshopSpecialty(
+    selectedSubject,
+    course
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,6 +247,31 @@ export function SlotEditorModal({
                 </option>
               ))}
             </select>
+            {selectedSubject &&
+              (selectedSubject.usesSpecialtyWorkshop ||
+                selectedSubject.consecutiveHours ||
+                selectedSubject.preferAfternoon) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {selectedWorkshopSpec && (
+                    <span className="px-2 py-0.5 rounded bg-[#EDF5F7] border border-[#0E4D64]/25 font-semibold text-[#0E4D64]">
+                      Usa {SPECIALTY_WORKSHOP_LABELS[selectedWorkshopSpec]}
+                      {selectedWorkshopSpec === "gastronomia_cocina"
+                        ? " (día exclusivo 3º/4º)"
+                        : " (sin coincidencia 3º/4º)"}
+                    </span>
+                  )}
+                  {selectedSubject.consecutiveHours && (
+                    <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 font-semibold text-amber-900">
+                      Horas juntas (bloques consecutivos)
+                    </span>
+                  )}
+                  {selectedSubject.preferAfternoon && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 font-semibold text-indigo-900">
+                      Preferencia jornada tarde
+                    </span>
+                  )}
+                </div>
+              )}
           </div>
 
           <div>
@@ -338,7 +370,7 @@ export function SlotEditorModal({
             <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
               <span>
-                Asignación válida: cumple disponibilidad, no repetición diaria y regla de jefatura.
+                Asignación válida: cumple disponibilidad, reglas de taller, bloques consecutivos y jefatura.
               </span>
             </div>
           )}

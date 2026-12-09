@@ -418,6 +418,9 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["gastronomia_cocina"],
     accentColor: "#C2410C",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
+    preferAfternoon: true,
     curriculumRef: "Plan de Estudio Guacolda · 3º Gastronomía (6h) · D.S. 452/2013",
   },
   {
@@ -426,6 +429,9 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     name: "Cocina Mapuche y Fusión",
     planTypes: ["gastronomia_cocina"],
     accentColor: "#0E4D64",
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
+    preferAfternoon: true,
     curriculumRef: "Plan de Estudio Guacolda · Sello Intercultural 3º Gastronomía (4h)",
   },
 
@@ -437,6 +443,9 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["gastronomia_cocina"],
     accentColor: "#C2410C",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
+    preferAfternoon: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Gastronomía (6h) · D.S. 452/2013",
   },
   {
@@ -446,6 +455,9 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["gastronomia_cocina"],
     accentColor: "#9A3412",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
+    preferAfternoon: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Gastronomía (6h) · D.S. 452/2013",
   },
   {
@@ -473,6 +485,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_enfermeria"],
     accentColor: "#0284C7",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 3º Enfermería (4h) · D.S. 452/2013",
   },
   {
@@ -490,6 +504,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_enfermeria"],
     accentColor: "#0E7490",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 3º Enfermería (6h) · D.S. 452/2013",
   },
   {
@@ -525,6 +541,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_enfermeria"],
     accentColor: "#0369A1",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Enfermería (6h) · D.S. 452/2013",
   },
   {
@@ -534,6 +552,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_enfermeria"],
     accentColor: "#0284C7",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Enfermería (4h) · D.S. 452/2013",
   },
   {
@@ -542,6 +562,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     name: "Técnicas Básicas de Enfermería y del Programa Nacional de Inmunizaciones",
     planTypes: ["atencion_enfermeria"],
     accentColor: "#0E7490",
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Enfermería (4h) · D.S. 452/2013",
   },
   {
@@ -550,6 +572,7 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     name: "Preparación Entorno Clínico",
     planTypes: ["atencion_enfermeria"],
     accentColor: "#155E75",
+    usesSpecialtyWorkshop: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Enfermería (2h) · D.S. 452/2013",
   },
   {
@@ -578,6 +601,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["administracion_rrhh"],
     accentColor: "#1E40AF",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Administración (4h) · D.S. 452/2013",
   },
   {
@@ -627,6 +652,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     name: "Aplicaciones Informáticas para la Gestión Administrativa",
     planTypes: ["administracion_rrhh"],
     accentColor: "#1E3A8A",
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 3º Administración (4h) · D.S. 452/2013",
   },
   {
@@ -662,6 +689,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_parvulos"],
     accentColor: "#BE185D",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Atención de Párvulos (4h) · D.S. 452/2013",
   },
   {
@@ -679,6 +708,7 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     planTypes: ["atencion_parvulos"],
     accentColor: "#BE185D",
     supportRecommended: true,
+    usesSpecialtyWorkshop: true,
     curriculumRef: "Plan de Estudio Guacolda · 4º Atención de Párvulos (4h) · D.S. 452/2013",
   },
   {
@@ -696,6 +726,8 @@ export const DEFAULT_SUBJECTS: Subject[] = [
     name: "Material Didáctico y de Ambientación",
     planTypes: ["atencion_parvulos"],
     accentColor: "#9D174D",
+    usesSpecialtyWorkshop: true,
+    consecutiveHours: true,
     curriculumRef: "Plan de Estudio Guacolda · 3º Atención de Párvulos (6h) · D.S. 452/2013",
   },
   {

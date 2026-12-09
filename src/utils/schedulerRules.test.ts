@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createInitialGuacoldaData } from "../data/seedGuacolda";
 import {
+  areBlocksConsecutiveOnDay,
   autoGenerateSchedule,
   blockHasCustomDaySchedule,
   deleteCourseFromSchoolData,
@@ -9,7 +10,10 @@ import {
   getCourseCoverageStats,
   getCurrentTimeInsertionIndex,
   getDayTimeSpan,
+  getDefaultRoomForSubject,
   getSortedBlocksForDay,
+  getSubjectWorkshopSpecialty,
+  isAfternoonBlock,
   parseTimeToMinutes,
   shiftTimeString,
   updateBlockDaySchedule,
@@ -640,3 +644,267 @@ test("validateAssignment and autoGenerateSchedule respect disabled weekday block
     "Invalid weekday key should be stripped during normalization"
   );
 });
+
+test("Gastronomía 4h/6h practical workshops are scheduled in consecutive afternoon blocks and 3ºA/4ºA never share a workshop day", () => {
+  const data = createInitialGuacoldaData();
+  const blockHours = new Map(data.blocks.map((b) => [b.id, b.pedagogicalHours]));
+  const subjectMap = new Map(data.subjects.map((s) => [s.id, s]));
+  const courseMap = new Map(data.courses.map((c) => [c.id, c]));
+
+  const gasWorkshopSubjects = [
+    { courseId: "3A", subjectId: "sub-g3-baj" },
+    { courseId: "3A", subjectId: "sub-g3-map" },
+    { courseId: "4A", subjectId: "sub-g4-chi" },
+    { courseId: "4A", subjectId: "sub-g4-int" },
+  ];
+
+  for (const { courseId, subjectId } of gasWorkshopSubjects) {
+    const entries = data.entries.filter(
+      (e) => e.courseId === courseId && e.subjectId === subjectId
+    );
+    const afternoonEntries = entries.filter((e) =>
+      isAfternoonBlock(data.blocks, e.blockId, e.day)
+    );
+    const afternoonHours = afternoonEntries.reduce(
+      (sum, e) => sum + (blockHours.get(e.blockId) ?? 0),
+      0
+    );
+    assert.ok(
+      afternoonHours >= 4,
+      `Expected ${courseId} ${subjectId} to have >= 4 afternoon workshop hours, got ${afternoonHours}`
+    );
+
+    // Every day with multiple entries of this consecutive subject must be contiguous
+    const byDay = new Map<string, string[]>();
+    for (const e of entries) {
+      byDay.set(e.day, [...(byDay.get(e.day) ?? []), e.blockId]);
+    }
+    for (const [day, blockIds] of byDay.entries()) {
+      assert.equal(
+        areBlocksConsecutiveOnDay(data.blocks, day as never, blockIds),
+        true,
+        `Expected ${courseId} ${subjectId} on ${day} to be consecutive, got ${blockIds.join(",")}`
+      );
+    }
+  }
+
+  // 3ºA and 4ºA Gastronomía workshop days must be completely disjoint
+  const days3A = new Set(
+    data.entries
+      .filter((e) => {
+        if (e.courseId !== "3A") return false;
+        return (
+          getSubjectWorkshopSpecialty(
+            subjectMap.get(e.subjectId),
+            courseMap.get("3A")
+          ) === "gastronomia_cocina"
+        );
+      })
+      .map((e) => e.day)
+  );
+  const days4A = new Set(
+    data.entries
+      .filter((e) => {
+        if (e.courseId !== "4A") return false;
+        return (
+          getSubjectWorkshopSpecialty(
+            subjectMap.get(e.subjectId),
+            courseMap.get("4A")
+          ) === "gastronomia_cocina"
+        );
+      })
+      .map((e) => e.day)
+  );
+  assert.ok(days3A.size >= 2, "3ºA should have at least 2 kitchen workshop days");
+  assert.ok(days4A.size >= 2, "4ºA should have at least 2 kitchen workshop days");
+  for (const day of days3A) {
+    assert.equal(
+      days4A.has(day),
+      false,
+      `3ºA and 4ºA Gastronomía workshops must not share day ${day}`
+    );
+  }
+});
+
+test("Enfermería 3ºB and 4ºB practical workshops never clash in the same block and consecutive modules group cleanly", () => {
+  const data = createInitialGuacoldaData();
+  const subjectMap = new Map(data.subjects.map((s) => [s.id, s]));
+  const courseMap = new Map(data.courses.map((c) => [c.id, c]));
+
+  const slots3B = new Set(
+    data.entries
+      .filter(
+        (e) =>
+          e.courseId === "3B" &&
+          getSubjectWorkshopSpecialty(
+            subjectMap.get(e.subjectId),
+            courseMap.get("3B")
+          ) === "atencion_enfermeria"
+      )
+      .map((e) => `${e.day}|${e.blockId}`)
+  );
+  const slots4B = new Set(
+    data.entries
+      .filter(
+        (e) =>
+          e.courseId === "4B" &&
+          getSubjectWorkshopSpecialty(
+            subjectMap.get(e.subjectId),
+            courseMap.get("4B")
+          ) === "atencion_enfermeria"
+      )
+      .map((e) => `${e.day}|${e.blockId}`)
+  );
+  assert.ok(slots3B.size >= 5, "3ºB should have Enfermería workshop blocks");
+  assert.ok(slots4B.size >= 8, "4ºB should have Enfermería workshop blocks");
+  for (const slot of slots3B) {
+    assert.equal(
+      slots4B.has(slot),
+      false,
+      `3ºB and 4ºB Enfermería workshops must not overlap on ${slot}`
+    );
+  }
+});
+
+test("validateAssignment enforces GASTRONOMIA_WORKSHOP_SAME_DAY, WORKSHOP_CLASH, CONSECUTIVE_HOURS_SPLIT, and WORKSHOP_AFTERNOON_REQUIRED", () => {
+  const data = createInitialGuacoldaData();
+  data.entries = [];
+
+  // 1. Gastronomía same-day separation across 3ºA and 4ºA (different teachers and different blocks!)
+  data.entries.push({
+    id: "g-3a-lun",
+    courseId: "3A",
+    day: "lunes",
+    blockId: "b5",
+    subjectId: "sub-g3-map", // t-int-1
+    teacherId: "t-int-1",
+  });
+  const gasSameDay = validateAssignment(data, {
+    courseId: "4A",
+    day: "lunes",
+    blockId: "b1", // different block & different teacher!
+    subjectId: "sub-g4-int", // t-gas-2
+    teacherId: "t-gas-2",
+  });
+  assert.ok(
+    gasSameDay.some((v) => v.code === "GASTRONOMIA_WORKSHOP_SAME_DAY"),
+    "Should reject 4ºA Gastronomía workshop on same day as 3ºA workshop even in another block"
+  );
+
+  // 2. Enfermería same-block workshop clash across 3ºB and 4ºB (different teachers t-enf-1 vs t-enf-2!)
+  data.entries = [
+    {
+      id: "e-3b-mar-b1",
+      courseId: "3B",
+      day: "martes",
+      blockId: "b1",
+      subjectId: "sub-e3-cui", // t-enf-1, usesSpecialtyWorkshop: true
+      teacherId: "t-enf-1",
+    },
+  ];
+  const enfClash = validateAssignment(data, {
+    courseId: "4B",
+    day: "martes",
+    blockId: "b1",
+    subjectId: "sub-e4-urg", // t-enf-2, usesSpecialtyWorkshop: true
+    teacherId: "t-enf-2",
+  });
+  assert.ok(
+    enfClash.some((v) => v.code === "WORKSHOP_CLASH"),
+    "Should reject 3ºB and 4ºB sharing Sala Simulación Enfermería in the same block"
+  );
+  // Same day, different block IS allowed for Enfermería
+  const enfOtherBlock = validateAssignment(data, {
+    courseId: "4B",
+    day: "martes",
+    blockId: "b2",
+    subjectId: "sub-e4-urg",
+    teacherId: "t-enf-2",
+  });
+  assert.equal(
+    enfOtherBlock.filter((v) => v.severity === "error").length,
+    0,
+    "Enfermería 3ºB and 4ºB may use the workshop on the same day in non-overlapping blocks"
+  );
+
+  // 3. Consecutive hours: adjacent blocks (b5 + b6) allowed, split blocks (b1 + b5) rejected
+  data.entries = [
+    {
+      id: "e-con-1",
+      courseId: "3A",
+      day: "miercoles",
+      blockId: "b5",
+      subjectId: "sub-g3-baj", // consecutiveHours: true
+      teacherId: "t-gas-1",
+    },
+  ];
+  const adjacentOk = validateAssignment(data, {
+    courseId: "3A",
+    day: "miercoles",
+    blockId: "b6",
+    subjectId: "sub-g3-baj",
+    teacherId: "t-gas-1",
+  });
+  assert.equal(
+    adjacentOk.filter((v) => v.severity === "error").length,
+    0,
+    "Consecutive module should allow adjacent blocks b5 + b6 on the same day"
+  );
+  const splitErr = validateAssignment(data, {
+    courseId: "3A",
+    day: "miercoles",
+    blockId: "b1",
+    subjectId: "sub-g3-baj",
+    teacherId: "t-gas-1",
+  });
+  assert.ok(
+    splitErr.some((v) => v.code === "CONSECUTIVE_HOURS_SPLIT"),
+    "Consecutive module must reject non-adjacent blocks (b1 and b5) on the same day"
+  );
+
+  // 4. Afternoon preference warning when a 4h preferAfternoon workshop is only scheduled in the morning
+  data.entries = [
+    {
+      id: "g-morn-1",
+      courseId: "3A",
+      day: "lunes",
+      blockId: "b1",
+      subjectId: "sub-g3-map",
+      teacherId: "t-int-1",
+    },
+    {
+      id: "g-morn-2",
+      courseId: "3A",
+      day: "lunes",
+      blockId: "b2",
+      subjectId: "sub-g3-map",
+      teacherId: "t-int-1",
+    },
+  ];
+  const fullCheck = validateFullSchedule(data);
+  assert.ok(
+    fullCheck.some(
+      (v) =>
+        v.code === "WORKSHOP_AFTERNOON_REQUIRED" && v.severity === "warning"
+    ),
+    "Should emit WORKSHOP_AFTERNOON_REQUIRED warning if preferAfternoon workshop is placed only in morning"
+  );
+
+  // 5. Room assignment & storage normalization preserve workshop flags
+  const course3A = data.courses.find((c) => c.id === "3A")!;
+  const practicalSubj = data.subjects.find((s) => s.id === "sub-g3-baj")!;
+  const theorySubj = data.subjects.find((s) => s.id === "sub-g3-hig")!;
+  assert.equal(
+    getDefaultRoomForSubject(practicalSubj, course3A),
+    "Taller Gastronomía"
+  );
+  assert.equal(getDefaultRoomForSubject(theorySubj, course3A), course3A.room);
+
+  const normalized = normalizeSchoolData(data);
+  assert.ok(normalized);
+  const normPractical = normalized.subjects.find((s) => s.id === "sub-g3-baj")!;
+  assert.equal(normPractical.usesSpecialtyWorkshop, true);
+  assert.equal(normPractical.consecutiveHours, true);
+  assert.equal(normPractical.preferAfternoon, true);
+});
+

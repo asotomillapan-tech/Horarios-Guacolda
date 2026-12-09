@@ -151,6 +151,9 @@ export function normalizeSchoolData(raw: unknown): SchoolData | null {
         code: typeof s.code === "string" ? s.code : s.name.slice(0, 4).toUpperCase(),
         accentColor: typeof s.accentColor === "string" ? s.accentColor : "#111318",
         planTypes,
+        usesSpecialtyWorkshop: s.usesSpecialtyWorkshop === true ? true : undefined,
+        consecutiveHours: s.consecutiveHours === true ? true : undefined,
+        preferAfternoon: s.preferAfternoon === true ? true : undefined,
       };
     });
 

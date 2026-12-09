@@ -39,6 +39,7 @@ import {
   autoGenerateSchedule,
   deleteCourseFromSchoolData,
   getClassBlocksForDay,
+  getDefaultRoomForSubject,
   validateFullSchedule,
 } from "./utils/schedulerRules";
 import { AppShell } from "./components/AppShell";
@@ -309,10 +310,33 @@ export default function App() {
   };
 
   const handleUpdateSubject = (updated: Subject) => {
-    setData((prev) => ({
-      ...prev,
-      subjects: prev.subjects.map((s) => (s.id === updated.id ? updated : s)),
-    }));
+    setData((prev) => {
+      const prevSubject = prev.subjects.find((s) => s.id === updated.id);
+      const workshopChanged =
+        prevSubject?.usesSpecialtyWorkshop !== updated.usesSpecialtyWorkshop;
+      return {
+        ...prev,
+        subjects: prev.subjects.map((s) => (s.id === updated.id ? updated : s)),
+        entries: workshopChanged
+          ? prev.entries.map((e) => {
+              if (e.subjectId !== updated.id) return e;
+              const course = prev.courses.find((c) => c.id === e.courseId);
+              if (!course) return e;
+              const prevDefaultRoom = getDefaultRoomForSubject(
+                prevSubject,
+                course
+              );
+              if (!e.room || e.room === prevDefaultRoom || e.room === course.room) {
+                return {
+                  ...e,
+                  room: getDefaultRoomForSubject(updated, course),
+                };
+              }
+              return e;
+            })
+          : prev.entries,
+      };
+    });
     showNotice(`Asignatura "${updated.name}" actualizada.`);
   };
 

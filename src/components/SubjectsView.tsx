@@ -5,13 +5,16 @@ import {
   Course,
   CourseSubjectRequirement,
   SPECIALTY_LABELS,
+  SPECIALTY_WORKSHOP_LABELS,
   SchoolData,
   SpecialtyType,
   Subject,
   SubjectPlanType,
+  TP_SPECIALTIES,
   formatSubjectPlans,
   getAllowedSpecialtiesForGrade,
   getSubjectPlans,
+  isSpecialtySubject,
   subjectMatchesPlan,
 } from "../types/schedule";
 import { isTeacherAssignedToCourse } from "../utils/schedulerRules";
@@ -89,6 +92,9 @@ export function SubjectsView({
   const [subjPlans, setSubjPlans] = useState<SubjectPlanType[]>(["plan_general"]);
   const [subjCurriculumRef, setSubjCurriculumRef] = useState("");
   const [subjColor, setSubjColor] = useState(ACCENT_OPTIONS[0]);
+  const [subjUsesWorkshop, setSubjUsesWorkshop] = useState(false);
+  const [subjConsecutive, setSubjConsecutive] = useState(false);
+  const [subjPreferAfternoon, setSubjPreferAfternoon] = useState(false);
   const [autoIntegrateCourses, setAutoIntegrateCourses] = useState(true);
   const [subjError, setSubjError] = useState("");
 
@@ -156,6 +162,10 @@ export function SubjectsView({
     );
   };
 
+  const hasSelectedTpSpecialty = subjPlans.some((p) =>
+    (TP_SPECIALTIES as string[]).includes(p)
+  );
+
   const resetSubjectForm = () => {
     setEditingSubjectId(null);
     setSubjName("");
@@ -163,6 +173,9 @@ export function SubjectsView({
     setSubjPlans(["plan_general"]);
     setSubjCurriculumRef("");
     setSubjColor(ACCENT_OPTIONS[0]);
+    setSubjUsesWorkshop(false);
+    setSubjConsecutive(false);
+    setSubjPreferAfternoon(false);
     setAutoIntegrateCourses(true);
     setSubjError("");
   };
@@ -174,6 +187,9 @@ export function SubjectsView({
     setSubjPlans(getSubjectPlans(subject));
     setSubjCurriculumRef(subject.curriculumRef ?? "");
     setSubjColor(subject.accentColor);
+    setSubjUsesWorkshop(Boolean(subject.usesSpecialtyWorkshop));
+    setSubjConsecutive(Boolean(subject.consecutiveHours));
+    setSubjPreferAfternoon(Boolean(subject.preferAfternoon));
     setSubjError("");
   };
 
@@ -189,6 +205,8 @@ export function SubjectsView({
     }
     setSubjError("");
 
+    const isTp = subjPlans.some((p) => (TP_SPECIALTIES as string[]).includes(p));
+
     const payload: Subject = {
       id: editingSubjectId ?? `sub-${Date.now()}`,
       name: subjName.trim(),
@@ -197,6 +215,9 @@ export function SubjectsView({
       accentColor: subjColor,
       supportRecommended: !subjPlans.includes("jefatura"),
       curriculumRef: subjCurriculumRef.trim() || undefined,
+      usesSpecialtyWorkshop: isTp && subjUsesWorkshop ? true : undefined,
+      consecutiveHours: isTp && subjConsecutive ? true : undefined,
+      preferAfternoon: isTp && subjPreferAfternoon ? true : undefined,
     };
 
     if (editingSubjectId) {
@@ -690,13 +711,26 @@ export function SubjectsView({
 
           {/* Course Curriculum Table */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            {selectedCourse.grade >= 3 && (
+              <div className="px-5 py-2.5 bg-slate-50/80 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-slate-800">
+                    Reglas de taller TP ({SPECIALTY_WORKSHOP_LABELS[selectedCourse.specialty as keyof typeof SPECIALTY_WORKSHOP_LABELS] ?? "Especialidad"}):
+                  </strong>{" "}
+                  active <strong>Taller</strong> para evitar coincidencias entre 3º y 4º Medio (en Gastronomía separa además los talleres en días distintos),{" "}
+                  <strong>Horas juntas</strong> para agrupar bloques consecutivos y{" "}
+                  <strong>Tarde</strong> para ubicarlos post-almuerzo.
+                </span>
+              </div>
+            )}
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[780px]">
+              <table className="w-full text-left border-collapse min-w-[920px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                     <th className="px-5 py-3">Asignatura / Módulo</th>
                     <th className="px-4 py-3">Plan(es)</th>
-                    <th className="px-4 py-3 w-32">Horas/sem</th>
+                    <th className="px-4 py-3 w-24">Horas/sem</th>
+                    <th className="px-4 py-3">Taller y bloques TP</th>
                     <th className="px-4 py-3">Profesor Titular</th>
                     <th className="px-4 py-3">Acompañamiento Ed. Diferencial</th>
                     <th className="px-5 py-3 text-right">Quitar</th>
@@ -709,6 +743,7 @@ export function SubjectsView({
                     );
                     if (!subj) return null;
                     const isJefatura = subjectMatchesPlan(subj, "jefatura");
+                    const isSpecialty = isSpecialtySubject(subj);
                     return (
                       <tr key={req.subjectId} className="hover:bg-slate-50/70">
                         <td className="px-5 py-2.5 font-medium text-slate-900">
@@ -748,6 +783,71 @@ export function SubjectsView({
                             }
                             className="w-16 rounded border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums text-slate-900"
                           />
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {isSpecialty ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                aria-pressed={Boolean(subj.usesSpecialtyWorkshop)}
+                                aria-label={`Usa taller de especialidad: ${subj.name}`}
+                                onClick={() =>
+                                  onUpdateSubject({
+                                    ...subj,
+                                    usesSpecialtyWorkshop:
+                                      !subj.usesSpecialtyWorkshop || undefined,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  subj.usesSpecialtyWorkshop
+                                    ? "bg-[#EDF5F7] border-[#0E4D64]/50 text-[#0E4D64]"
+                                    : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                                }`}
+                              >
+                                Taller
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={Boolean(subj.consecutiveHours)}
+                                aria-label={`Horas juntas consecutivas: ${subj.name}`}
+                                onClick={() =>
+                                  onUpdateSubject({
+                                    ...subj,
+                                    consecutiveHours:
+                                      !subj.consecutiveHours || undefined,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  subj.consecutiveHours
+                                    ? "bg-amber-50 border-amber-300 text-amber-900"
+                                    : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                                }`}
+                              >
+                                Horas juntas
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={Boolean(subj.preferAfternoon)}
+                                aria-label={`Jornada de tarde post-almuerzo: ${subj.name}`}
+                                onClick={() =>
+                                  onUpdateSubject({
+                                    ...subj,
+                                    preferAfternoon:
+                                      !subj.preferAfternoon || undefined,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                  subj.preferAfternoon
+                                    ? "bg-indigo-50 border-indigo-300 text-indigo-900"
+                                    : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                                }`}
+                              >
+                                Tarde
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
                         </td>
                         <td className="px-4 py-2.5">
                           <select
@@ -1023,6 +1123,85 @@ export function SubjectsView({
               </div>
             </div>
 
+            {/* Workshop and block grouping options for any of the 4 TP specialties */}
+            {hasSelectedTpSpecialty && (
+              <div className="pt-2 border-t border-slate-100">
+                <span className="block text-xs font-semibold text-slate-700 mb-2">
+                  Modalidad de taller y distribución horaria (Especialidades TP)
+                </span>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <label
+                    className={`flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs cursor-pointer transition-colors ${
+                      subjUsesWorkshop
+                        ? "bg-[#EDF5F7] border-[#0E4D64]/45 text-slate-900"
+                        : "bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-white"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={subjUsesWorkshop}
+                      onChange={(e) => setSubjUsesWorkshop(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[#0E4D64] focus:ring-[#0E4D64]"
+                    />
+                    <span>
+                      <span className="block font-semibold leading-tight">
+                        Usa taller de especialidad
+                      </span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        Evita coincidencia entre 3º y 4º Medio en el taller; en Gastronomía los separa en días distintos.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs cursor-pointer transition-colors ${
+                      subjConsecutive
+                        ? "bg-amber-50/70 border-amber-300 text-slate-900"
+                        : "bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-white"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={subjConsecutive}
+                      onChange={(e) => setSubjConsecutive(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[#0E4D64] focus:ring-[#0E4D64]"
+                    />
+                    <span>
+                      <span className="block font-semibold leading-tight">
+                        Horas juntas (bloques consecutivos)
+                      </span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        Agrupa módulos de 4 o 6 hrs en bloques continuos el mismo día sin separarlos.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    className={`flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs cursor-pointer transition-colors ${
+                      subjPreferAfternoon
+                        ? "bg-indigo-50/70 border-indigo-300 text-slate-900"
+                        : "bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-white"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={subjPreferAfternoon}
+                      onChange={(e) => setSubjPreferAfternoon(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[#0E4D64] focus:ring-[#0E4D64]"
+                    />
+                    <span>
+                      <span className="block font-semibold leading-tight">
+                        Jornada de tarde (post-almuerzo)
+                      </span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        Prioriza los bloques posteriores al almuerzo (ej. talleres prácticos de cocina).
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               {!editingSubjectId ? (
                 <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -1109,7 +1288,24 @@ export function SubjectsView({
                           {s.code}
                         </td>
                         <td className="px-4 py-2.5 align-top">
-                          <p className="font-medium text-slate-900">{s.name}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-medium text-slate-900">{s.name}</p>
+                            {s.usesSpecialtyWorkshop && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#EDF5F7] border border-[#0E4D64]/25 text-[10px] font-semibold text-[#0E4D64]">
+                                Taller
+                              </span>
+                            )}
+                            {s.consecutiveHours && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-900">
+                                Horas juntas
+                              </span>
+                            )}
+                            {s.preferAfternoon && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-semibold text-indigo-900">
+                                Tarde
+                              </span>
+                            )}
+                          </div>
                           {s.curriculumRef && (
                             <p className="text-[11px] text-slate-400 mt-0.5">
                               {s.curriculumRef}
